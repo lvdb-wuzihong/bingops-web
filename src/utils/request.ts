@@ -4,6 +4,13 @@ import { Message } from '@arco-design/web-vue'
 import type { IApiResponse } from '../types/common'
 import type { IRefreshRequest } from '../types/auth'
 
+declare module 'axios' {
+  interface AxiosRequestConfig<D = any> {
+    /* 静默错误提示：为 true 时拦截器不弹 Message，由调用方按业务语义自行提示 */
+    silentError?: boolean
+  }
+}
+
 const service: AxiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '',
   timeout: 15000,
@@ -95,7 +102,8 @@ service.interceptors.response.use(
       const message = isAuthEndpoint(response.config)
         ? translateAuthMessage(data.message || '')
         : data.message || '请求失败'
-      Message.error(message || '请求失败')
+      // silentError：调用方自行提示（如按业务语义引导改用禁用），拦截器不再重复弹错
+      if (!response.config.silentError) Message.error(message || '请求失败')
       return Promise.reject(new Error(message || '请求失败'))
     }
     return response
@@ -149,6 +157,9 @@ service.interceptors.response.use(
         return Promise.reject(error)
       }
     }
+
+    // silentError：调用方自行提示（如按业务语义引导改用禁用），拦截器不再弹通用错误
+    if (originalRequest?.silentError) return Promise.reject(error)
 
     const messages: Record<number, string> = {
       401: '登录已过期，请重新登录',

@@ -51,7 +51,13 @@
             <a-button type="text" size="small" @click="handleAssignRoles(record)">
               <template #icon><icon-user-group /></template>
             </a-button>
-            <a-popconfirm content="确定删除该用户？" @ok="handleDelete(record.id)">
+            <a-popconfirm @ok="handleDelete(record.id)">
+              <template #content>
+                <span class="delete-confirm">
+                  <span class="delete-title">确定删除该用户？</span>
+                  <span class="delete-hint">若该用户存在工单等历史记录，删除将失败，请改用「编辑」中的禁用。</span>
+                </span>
+              </template>
               <a-button type="text" size="small" status="danger">
                 <template #icon><icon-delete /></template>
               </a-button>
@@ -130,6 +136,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
+import axios from 'axios'
 import { Message } from '@arco-design/web-vue'
 import type { IUser } from '../../types/user'
 import type { IRole } from '../../types/role'
@@ -217,10 +224,25 @@ async function handleEditSubmit() {
 }
 
 // --- 删除 ---
+// 后端用户被工单等历史数据外键引用时删除会返回 500，此时引导改用禁用而非反复重试
 async function handleDelete(id: number) {
-  await deleteUser(id)
-  Message.success('删除成功')
-  fetchData()
+  try {
+    // silentError：不使用拦截器的通用“服务器错误”提示，由本页按场景给出引导文案
+    await deleteUser(id, { silentError: true })
+    Message.success('删除成功')
+    fetchData()
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.response?.status === 500) {
+      Message.error('删除失败：该用户存在历史记录（如工单），无法删除，请在「编辑」中将状态关闭以禁用该账号')
+    } else if (axios.isAxiosError(err) && err.response?.status === 404) {
+      Message.error('用户不存在或已被删除')
+      fetchData()
+    } else if (err instanceof Error) {
+      Message.error(err.message)
+    } else {
+      Message.error('删除失败，请稍后重试')
+    }
+  }
 }
 
 // --- 分配角色 ---
@@ -293,6 +315,23 @@ onMounted(() => { fetchData(); fetchRoles() })
   margin-bottom: $spacing-md;
 
   strong { color: $color-primary; }
+}
+
+.delete-confirm {
+  display: inline-block;
+  max-width: 260px;
+}
+
+.delete-title,
+.delete-hint {
+  display: block;
+}
+
+.delete-hint {
+  margin-top: 4px;
+  color: $text-disabled;
+  font-size: $font-size-xs;
+  line-height: 1.5;
 }
 
 .role-desc {

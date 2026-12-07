@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios'
 import request from '../utils/request'
 import type { IPaginatedData } from '../types/common'
 import type { IUser, IUserCreate, IUserUpdate, IUserRoleAssign } from '../types/user'
@@ -22,9 +23,9 @@ export function updateUser(userId: number, data: IUserUpdate) {
   return request.put<IUser>(`/api/v1/users/${userId}`, data)
 }
 
-// 删除用户
-export function deleteUser(userId: number) {
-  return request.delete<null>(`/api/v1/users/${userId}`)
+// 删除用户（config 供调用方传 silentError 等选项）
+export function deleteUser(userId: number, config?: AxiosRequestConfig) {
+  return request.delete<null>(`/api/v1/users/${userId}`, config)
 }
 
 // 为用户分配角色
