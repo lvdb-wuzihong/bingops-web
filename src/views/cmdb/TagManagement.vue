@@ -97,7 +97,7 @@ async function fetchData() {
     const res = await tagApi.getTagDefinitions({ category: filterCategory.value || undefined, page: pagination.current, page_size: pagination.pageSize })
     tagDefs.value = res.data.items
     pagination.total = res.data.pagination.total
-  } catch { Message.error('获取标签列表失败') } finally { loading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
 function handleSearch() { pagination.current = 1; fetchData() }
@@ -140,11 +140,11 @@ async function handleSubmit() {
     Message.success(editingId.value ? '编辑成功' : '新增成功')
     formVisible.value = false
     fetchData()
-  } catch { Message.error('操作失败') } finally { formLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { formLoading.value = false }
 }
 
 async function handleDelete(id: number) {
-  try { await tagApi.deleteTagDefinition(id); Message.success('删除成功'); fetchData() } catch { Message.error('删除失败') }
+  try { await tagApi.deleteTagDefinition(id); Message.success('删除成功'); fetchData() } catch { /* 拦截器已提示 */ }
 }
 
 onMounted(() => fetchData())

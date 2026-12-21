@@ -61,7 +61,9 @@
       </div>
 
       <!-- 流水表 -->
+      <PageError v-if="loadError && !events.length" description="日志告警列表加载失败" :loading="loading" @retry="fetchEvents" />
       <a-table
+        v-else
         :data="events"
         :loading="loading"
         :columns="columns"
@@ -131,10 +133,12 @@ import { SEVERITY_MAP as severityMap, VERDICT_MAP } from '../../api/alert'
 import type { IAlertEvent, IAlertStatsSummary } from '../../api/alert'
 import { useECharts } from '../../composables/useECharts'
 import { CHART_INK, axisTooltip, chartLegend, categoryAxis, valueAxis } from '../../utils/chart'
+import PageError from '../../components/PageError.vue'
 
 use([CanvasRenderer, BarChart, LineChart, TooltipComponent, LegendComponent, GridComponent])
 
 const loading = ref(false)
+const loadError = ref(false)
 const events = ref<IAlertEvent[]>([])
 // rule_code 维度统计：KPI 与「流水条数排名」共用一份数据
 const byRule = ref<IAlertStatsSummary | null>(null)
@@ -184,6 +188,7 @@ function addDays(dateStr: string, days: number): string {
 
 async function fetchEvents() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await alertApi.getAlertEvents({
       status: filters.status, source: filters.source,
@@ -195,7 +200,7 @@ async function fetchEvents() {
     })
     events.value = res.data.items
     pagination.total = res.data.pagination.total
-  } catch { /* 拦截器已提示 */ } finally { loading.value = false }
+  } catch { loadError.value = true } finally { loading.value = false }
 }
 
 async function fetchSummary(groupBy: 'day' | 'rule_code'): Promise<IAlertStatsSummary | null> {

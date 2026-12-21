@@ -274,7 +274,7 @@ async function fetchAll() {
     categories.value = catRes.data
     allModels.value = modelRes.data
     resourceStats.value = statsRes.data.by_model ?? {}
-  } catch { Message.error('获取数据失败') } finally { loading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
 // ========== 分类弹窗 ==========
@@ -312,11 +312,11 @@ async function handleCategorySubmit() {
     Message.success(editingCategoryId.value ? '编辑成功' : '新增成功')
     categoryModalVisible.value = false
     fetchAll()
-  } catch { Message.error('操作失败') } finally { categoryModalLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { categoryModalLoading.value = false }
 }
 
 async function handleDeleteCategory(id: number) {
-  try { await modelApi.deleteModelCategory(id); Message.success('删除成功'); fetchAll() } catch { Message.error('删除失败') }
+  try { await modelApi.deleteModelCategory(id); Message.success('删除成功'); fetchAll() } catch { /* 拦截器已提示 */ }
 }
 
 // ========== 模型弹窗 ==========
@@ -356,11 +356,11 @@ async function handleModelSubmit() {
     Message.success(editingModelId.value ? '编辑成功' : '新增成功')
     modelModalVisible.value = false
     fetchAll()
-  } catch { Message.error('操作失败') } finally { modelModalLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { modelModalLoading.value = false }
 }
 
 async function handleDeleteModel(id: number) {
-  try { await modelApi.deleteModel(id); Message.success('删除成功'); fetchAll() } catch { Message.error('删除失败') }
+  try { await modelApi.deleteModel(id); Message.success('删除成功'); fetchAll() } catch { /* 拦截器已提示 */ }
 }
 
 // ========== 模型详情（字段+关系）==========
@@ -397,11 +397,11 @@ async function openModelDetail(model: IModel) {
 }
 
 async function fetchModelFields(modelId: number) {
-  try { const res = await modelApi.getModelFields(modelId); detailFields.value = res.data } catch { Message.error('获取字段失败') }
+  try { const res = await modelApi.getModelFields(modelId); detailFields.value = res.data } catch { /* 拦截器已提示 */ }
 }
 
 async function fetchModelRelations(modelId: number) {
-  try { const res = await modelApi.getModelRelations(modelId); detailRelations.value = res.data } catch { Message.error('获取关系失败') }
+  try { const res = await modelApi.getModelRelations(modelId); detailRelations.value = res.data } catch { /* 拦截器已提示 */ }
 }
 
 // 关系列表含双向（source 或 target 为当前模型）：出 = 当前模型指向对端，入 = 对端指向当前模型
@@ -466,11 +466,11 @@ async function handleFieldSubmit() {
     Message.success(editingFieldId.value ? '编辑成功' : '新增成功')
     fieldModalVisible.value = false
     fetchModelFields(modelId)
-  } catch { Message.error('操作失败') } finally { fieldModalLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { fieldModalLoading.value = false }
 }
 
 async function handleDeleteField(fieldId: number) {
-  try { await modelApi.deleteModelField(detailModel.value!.id, fieldId); Message.success('删除成功'); fetchModelFields(detailModel.value!.id) } catch { Message.error('删除失败') }
+  try { await modelApi.deleteModelField(detailModel.value!.id, fieldId); Message.success('删除成功'); fetchModelFields(detailModel.value!.id) } catch { /* 拦截器已提示 */ }
 }
 
 // 关系弹窗
@@ -498,11 +498,11 @@ async function handleRelationSubmit() {
     Message.success('新增成功')
     relationModalVisible.value = false
     fetchModelRelations(detailModel.value!.id)
-  } catch { Message.error('操作失败') } finally { relationModalLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { relationModalLoading.value = false }
 }
 
 async function handleDeleteRelation(relationId: number) {
-  try { await modelApi.deleteModelRelation(detailModel.value!.id, relationId); Message.success('删除成功'); fetchModelRelations(detailModel.value!.id) } catch { Message.error('删除失败') }
+  try { await modelApi.deleteModelRelation(detailModel.value!.id, relationId); Message.success('删除成功'); fetchModelRelations(detailModel.value!.id) } catch { /* 拦截器已提示 */ }
 }
 
 onMounted(() => fetchAll())

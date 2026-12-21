@@ -14,7 +14,9 @@
           </a-button>
         </a-space>
       </div>
+      <PageError v-if="loadError && !tableData.length" description="Runbook 列表加载失败" :loading="loading" @retry="fetchData" />
       <a-table
+        v-else
         :data="tableData"
         :loading="loading"
         :columns="columns"
@@ -177,12 +179,14 @@ import * as jobApi from '../../api/job'
 import { riskLevel, execTypeMeta, RISK_LEVEL_MAP } from '../../api/job'
 import type { ExecType, IRunbook, IRunbookCreate, RunOn } from '../../api/job'
 import ExecuteJobModal from './components/ExecuteJobModal.vue'
+import PageError from '../../components/PageError.vue'
 import { getModels } from '../../api/model'
 import type { IModel } from '../../types/model'
 
 const router = useRouter()
 
 const loading = ref(false)
+const loadError = ref(false)
 const tableData = ref<IRunbook[]>([])
 const queryParams = reactive({ keyword: '', category: '' })
 const pagination = reactive({ current: 1, pageSize: 15, total: 0, showTotal: true, showPageSize: true })
@@ -200,6 +204,7 @@ const columns = [
 
 async function fetchData() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await jobApi.getRunbooks({
       keyword: queryParams.keyword || undefined,
@@ -209,7 +214,7 @@ async function fetchData() {
     })
     tableData.value = res.data.items
     pagination.total = res.data.pagination.total
-  } catch { Message.error('获取 Runbook 列表失败') } finally { loading.value = false }
+  } catch { loadError.value = true } finally { loading.value = false }
 }
 
 function handleSearch() { pagination.current = 1; fetchData() }
@@ -226,7 +231,7 @@ async function handleToggle(record: IRunbook, isActive: boolean) {
     await jobApi.updateRunbook(record.id, { is_active: isActive })
     record.is_active = isActive
     Message.success(isActive ? '已启用' : '已下线')
-  } catch { Message.error('操作失败') } finally { togglingId.value = null }
+  } catch { /* 拦截器已提示 */ } finally { togglingId.value = null }
 }
 
 // ========== 表单 ==========

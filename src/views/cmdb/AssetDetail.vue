@@ -228,7 +228,7 @@ async function fetchDetail() {
       const appRes = await getResourceApps(resourceId.value)
       resourceApps.value = appRes.data
     } catch { /* ignore */ }
-  } catch { Message.error('获取资源详情失败') } finally { loading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
 // ========== 编辑弹窗 ==========
@@ -281,7 +281,7 @@ async function handleFormSubmit() {
     Message.success('编辑成功')
     formVisible.value = false
     fetchDetail()
-  } catch { Message.error('编辑失败') } finally { formLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { formLoading.value = false }
 }
 
 onMounted(() => {

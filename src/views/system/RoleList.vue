@@ -11,7 +11,8 @@
     </a-card>
 
     <a-card class="table-card" :bordered="false">
-      <a-table :data="tableData" :columns="columns" :loading="loading" :pagination="false" row-key="id">
+      <PageError v-if="loadError && !tableData.length" description="角色列表加载失败" :loading="loading" @retry="fetchData" />
+      <a-table v-else :data="tableData" :columns="columns" :loading="loading" :pagination="false" row-key="id">
         <template #code="{ record }">
           <span class="mono-text">{{ record.code }}</span>
         </template>
@@ -105,11 +106,13 @@ import type { IRole } from '../../types/role'
 import type { IPermission } from '../../types/role'
 import { getRoleList, createRole, updateRole, deleteRole, assignRolePermissions, getAllPermissions } from '../../api/role'
 import { IconPlus, IconEdit, IconDelete, IconSafe } from '@arco-design/web-vue/es/icon'
+import PageError from '../../components/PageError.vue'
 
 const SYSTEM_ROLES = ['admin', 'super_admin']
 function isSystemRole(code: string) { return SYSTEM_ROLES.includes(code) }
 
 const loading = ref(false)
+const loadError = ref(false)
 const tableData = ref<IRole[]>([])
 
 const columns = [
@@ -122,10 +125,11 @@ const columns = [
 
 async function fetchData() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await getRoleList()
     tableData.value = res.data
-  } finally { loading.value = false }
+  } catch { loadError.value = true } finally { loading.value = false }
 }
 
 // --- 新增 ---
@@ -152,7 +156,7 @@ async function handleCreateSubmit() {
     Message.success('创建成功')
     createVisible.value = false
     fetchData()
-  } finally { createLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { createLoading.value = false }
 }
 
 // --- 编辑 ---
@@ -174,14 +178,16 @@ async function handleEditSubmit() {
     Message.success('更新成功')
     editVisible.value = false
     fetchData()
-  } finally { editLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { editLoading.value = false }
 }
 
 // --- 删除 ---
 async function handleDelete(id: number) {
-  await deleteRole(id)
-  Message.success('删除成功')
-  fetchData()
+  try {
+    await deleteRole(id)
+    Message.success('删除成功')
+    fetchData()
+  } catch { /* 拦截器已提示 */ }
 }
 
 // --- 分配权限 ---
@@ -204,9 +210,11 @@ const permGroups = computed(() => {
 async function handleAssignPerms(record: IRole) {
   permTargetRole.value = record
   selectedPermCodes.value = [...(record.permissions || [])]
-  const res = await getAllPermissions()
-  allPermissions.value = res.data
-  permVisible.value = true
+  try {
+    const res = await getAllPermissions()
+    allPermissions.value = res.data
+    permVisible.value = true
+  } catch { /* 拦截器已提示 */ }
 }
 
 async function handlePermSubmit() {
@@ -217,7 +225,7 @@ async function handlePermSubmit() {
     Message.success('权限分配成功')
     permVisible.value = false
     fetchData()
-  } finally { permLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { permLoading.value = false }
 }
 
 onMounted(fetchData)

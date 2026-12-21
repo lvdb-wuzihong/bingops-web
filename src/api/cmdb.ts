@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios'
 import request from '../utils/request'
 import type { IPaginatedData } from '../types/common'
 
@@ -93,9 +94,9 @@ export function getResourceOptions(params?: { keyword?: string; model_id?: numbe
   return request.get<IResourceOption[]>('/api/v1/cmdb/resources/options', { params })
 }
 
-// 获取资源详情
-export function getResourceDetail(id: number) {
-  return request.get<ICmdbResource>(`/api/v1/cmdb/resources/${id}`)
+// 获取资源详情（config 供调用方传 silentError 等选项）
+export function getResourceDetail(id: number, config?: AxiosRequestConfig) {
+  return request.get<ICmdbResource>(`/api/v1/cmdb/resources/${id}`, config)
 }
 
 // 创建资源

@@ -153,7 +153,7 @@ async function fetchTasks() {
     })
     tableData.value = res.data.items
     pagination.total = res.data.pagination.total
-  } catch { Message.error('获取同步任务失败') } finally { loading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
 function handleSearch() { pagination.current = 1; fetchTasks() }
@@ -169,7 +169,7 @@ async function handleToggle(record: ISyncTask, enabled: boolean) {
     await toggleSyncTask(record.id, enabled)
     record.enabled = enabled
     Message.success(enabled ? '已启用' : '已禁用')
-  } catch { Message.error('操作失败') } finally { togglingId.value = null }
+  } catch { /* 拦截器已提示 */ } finally { togglingId.value = null }
 }
 
 // ========== 表单 ==========
@@ -241,11 +241,11 @@ async function handleFormSubmit() {
     }
     formVisible.value = false
     fetchTasks()
-  } catch { Message.error(editingId.value ? '编辑失败' : '新增失败') } finally { formLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { formLoading.value = false }
 }
 
 async function handleDelete(id: number) {
-  try { await deleteSyncTask(id); Message.success('删除成功'); fetchTasks() } catch { Message.error('删除失败') }
+  try { await deleteSyncTask(id); Message.success('删除成功'); fetchTasks() } catch { /* 拦截器已提示 */ }
 }
 
 onMounted(fetchTasks)

@@ -86,7 +86,9 @@
 
         <!-- 表格 -->
         <a-card class="table-card" :bordered="false">
+          <PageError v-if="loadError && !tableData.length" description="资源列表加载失败" :loading="loading" @retry="fetchResources" />
           <a-table
+            v-else
             :data="tableData"
             :columns="tableColumns"
             :loading="loading"
@@ -260,6 +262,7 @@ import { getResourceList, getResourceStats, createResource, updateResource, dele
 import type { ICmdbResource, IResourceQuery, IResourceCreate, IResourceUpdate } from '../../api/cmdb'
 import * as modelApi from '../../api/model'
 import type { IModel, IModelField, IModelCategory } from '../../types/model'
+import PageError from '../../components/PageError.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -394,6 +397,7 @@ const queryParams = reactive<IResourceQuery>({
 })
 
 const loading = ref(false)
+const loadError = ref(false)
 const tableData = ref<ICmdbResource[]>([])
 const stats = ref<{ total: number; by_model: Record<string, number>; by_status: Record<string, number>; by_provider: Record<string, number> } | null>(null)
 
@@ -416,12 +420,13 @@ function formatTime(t: string) { return new Date(t).toLocaleString('zh-CN', { ye
 
 async function fetchResources() {
   loading.value = true
+  loadError.value = false
   queryParams.model_id = selectedModelId.value
   try {
     const res = await getResourceList({ ...queryParams, page: pagination.current, page_size: pagination.pageSize })
     tableData.value = res.data.items
     pagination.total = res.data.pagination.total
-  } catch { Message.error('获取资源列表失败') } finally { loading.value = false }
+  } catch { loadError.value = true } finally { loading.value = false }
 }
 
 async function fetchStats() {
@@ -573,11 +578,11 @@ async function handleFormSubmit() {
     formVisible.value = false
     fetchResources()
     fetchStats()
-  } catch { Message.error(editingId.value ? '编辑失败' : '新增失败') } finally { formLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { formLoading.value = false }
 }
 
 async function handleDelete(id: number) {
-  try { await deleteResource(id); Message.success('删除成功'); fetchResources(); fetchStats() } catch { Message.error('删除失败') }
+  try { await deleteResource(id); Message.success('删除成功'); fetchResources(); fetchStats() } catch { /* 拦截器已提示 */ }
 }
 
 // Watch selectedModelId to load fields

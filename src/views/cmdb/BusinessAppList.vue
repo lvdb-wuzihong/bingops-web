@@ -18,7 +18,9 @@
           </a-button>
         </a-space>
       </div>
+      <PageError v-if="loadError && !apps.length" description="业务应用列表加载失败" :loading="loading" @retry="fetchData" />
       <a-table
+        v-else
         :data="filteredApps"
         :loading="loading"
         :columns="columns"
@@ -217,11 +219,13 @@ import { IconPlus, IconEdit, IconDelete, IconApps, IconCopy, IconBranch, IconSto
 import * as appApi from '../../api/app'
 import type { IBusinessApp, IAppResource, IBusinessDomain, IAppDependency } from '../../api/app'
 import { getTagDefinitions } from '../../api/tag'
+import PageError from '../../components/PageError.vue'
 
 const providerMap: Record<string, string> = { aliyun: '阿里云', aws: 'AWS', gcp: '谷歌云', k8s: 'Kubernetes', manual: '手动录入' }
 const statusMap: Record<string, string> = { running: '运行中', ready: '就绪', not_ready: '未就绪', stopped: '已停止', pending: '启动中', failed: '异常', succeeded: '已完成', maintenance: '维护中', unknown: '未知' }
 
 const loading = ref(false)
+const loadError = ref(false)
 const apps = ref<IBusinessApp[]>([])
 const filterTeam = ref('')
 const pagination = reactive({ current: 1, pageSize: 20, total: 0, showTotal: true, showPageSize: true })
@@ -238,11 +242,12 @@ const columns = [
 
 async function fetchData() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await appApi.getApps({ team: filterTeam.value || undefined, page: pagination.current, page_size: pagination.pageSize })
     apps.value = res.data.items
     pagination.total = res.data.pagination.total
-  } catch { Message.error('获取应用列表失败') } finally { loading.value = false }
+  } catch { loadError.value = true } finally { loading.value = false }
 }
 
 function handleSearch() { pagination.current = 1; fetchData() }
@@ -374,7 +379,7 @@ async function handleSubmit() {
 }
 
 async function handleDelete(id: number) {
-  try { await appApi.deleteApp(id); Message.success('删除成功'); fetchData() } catch { Message.error('删除失败') }
+  try { await appApi.deleteApp(id); Message.success('删除成功'); fetchData() } catch { /* 拦截器已提示 */ }
 }
 
 // ========== 关联资源抽屉 ==========
@@ -461,7 +466,7 @@ async function handleBind() {
 
 async function handleUnbind(resourceId: number) {
   if (!drawerApp.value) return
-  try { await appApi.unbindAppResource(drawerApp.value.id, resourceId); Message.success('解绑成功'); fetchAppResources() } catch { Message.error('解绑失败') }
+  try { await appApi.unbindAppResource(drawerApp.value.id, resourceId); Message.success('解绑成功'); fetchAppResources() } catch { /* 拦截器已提示 */ }
 }
 
 // 流水线环境的候选值 = 标签定义 env 的允许值（与资源 env 标签值域联动，如后端新增 sit 自动出现）

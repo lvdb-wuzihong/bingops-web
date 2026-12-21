@@ -71,7 +71,9 @@
       </a-row>
 
       <!-- 事件表 -->
+      <PageError v-if="loadError && !events.length" description="告警事件列表加载失败" :loading="loading" @retry="fetchEvents" />
       <a-table
+        v-else
         :data="events"
         :loading="loading"
         :columns="columns"
@@ -154,6 +156,7 @@ import type { IAlertEvent, IAlertStatsSummary } from '../../api/alert'
 import { useUserNames } from '../../composables/useUserNames'
 import { useECharts } from '../../composables/useECharts'
 import { CHART_INK, CHART_PALETTE, DONUT_ITEM_STYLE, axisTooltip, itemTooltip, chartLegend, categoryAxis, valueAxis } from '../../utils/chart'
+import PageError from '../../components/PageError.vue'
 
 use([CanvasRenderer, BarChart, PieChart, TooltipComponent, LegendComponent, GridComponent])
 
@@ -169,6 +172,7 @@ const statusMap: Record<string, { text: string; color: string }> = {
 const { userName, ensureUserNames } = useUserNames()
 
 const loading = ref(false)
+const loadError = ref(false)
 const events = ref<IAlertEvent[]>([])
 const summary = ref<IAlertStatsSummary | null>(null)
 const filters = reactive({ status: undefined as string | undefined, source: undefined as string | undefined, rule_code: '' })
@@ -207,6 +211,7 @@ function addDays(dateStr: string, days: number): string {
 
 async function fetchEvents() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await alertApi.getAlertEvents({
       status: filters.status, source: filters.source,
@@ -220,7 +225,7 @@ async function fetchEvents() {
     pagination.total = res.data.pagination.total
     // 有认领人才拉用户表，无认领场景零额外请求
     await ensureUserNames(events.value.map(e => e.claimed_by))
-  } catch { /* 拦截器已提示 */ } finally { loading.value = false }
+  } catch { loadError.value = true } finally { loading.value = false }
 }
 
 async function fetchSummary(groupBy: 'day' | 'source'): Promise<IAlertStatsSummary | null> {

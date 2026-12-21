@@ -82,11 +82,11 @@ async function handleAdd() {
     addForm.tag_key = ''
     addForm.tag_value = ''
     fetchTags()
-  } catch { Message.error('添加失败') } finally { addLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { addLoading.value = false }
 }
 
 async function handleRemove(tag: IResourceTag) {
-  try { await tagApi.removeResourceTag(props.resourceId, tag.tag_key, tag.source); Message.success('移除成功'); fetchTags() } catch { Message.error('移除失败') }
+  try { await tagApi.removeResourceTag(props.resourceId, tag.tag_key, tag.source); Message.success('移除成功'); fetchTags() } catch { /* 拦截器已提示 */ }
 }
 
 // ========== 编辑手动标签（后端 add 为 upsert：同 resource_id+tag_key+source 重新打标即覆盖值） ==========

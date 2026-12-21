@@ -119,6 +119,7 @@ import { IconUser, IconLock, IconLink, IconSafe } from '@arco-design/web-vue/es/
 import { useUserStore } from '../../stores/user'
 import { getFeishuLoginUrl } from '../../api/auth'
 import { saveMfaSetupTicket } from '../../utils/mfa'
+import { ApiError } from '../../utils/request'
 import OtpInput from '../../components/OtpInput.vue'
 
 const router = useRouter()
@@ -174,8 +175,8 @@ async function handleLogin() {
       query: typeof route.query.redirect === 'string' ? { redirect: route.query.redirect } : {},
     })
   } catch (err) {
-    // 接口错误已由拦截器提示；本地异常（如登录响应三态缺失）单独提示
-    if (!axios.isAxiosError(err) && err instanceof Error) Message.error(err.message)
+    // 接口错误已由拦截器提示；仅本地异常（如登录响应三态缺失）需页面自行提示
+    if (!axios.isAxiosError(err) && !(err instanceof ApiError) && err instanceof Error) Message.error(err.message)
   } finally {
     loading.value = false
   }
@@ -214,7 +215,7 @@ async function handleFeishuLogin() {
     const res = await getFeishuLoginUrl()
     window.location.href = res.data.authorize_url
   } catch {
-    Message.error('获取飞书授权链接失败')
+    // 失败原因由拦截器提示
   }
 }
 
@@ -223,6 +224,12 @@ async function handleFeishuLogin() {
 const isFeishuWebview = /Lark|Feishu/i.test(navigator.userAgent)
 
 onMounted(() => {
+  // 会话过期被拦截器整页重定向到登录页时，展示它留下的提示
+  const notice = sessionStorage.getItem('login_notice')
+  if (notice) {
+    sessionStorage.removeItem('login_notice')
+    Message.warning(notice)
+  }
   if (!isFeishuWebview) return
   if (route.query.redirect) sessionStorage.setItem('feishu_redirect', String(route.query.redirect))
   if (!sessionStorage.getItem('feishu_sso_attempted')) {

@@ -612,7 +612,7 @@ async function resolveResourceNames(ids: number[]) {
   await Promise.all(
     missing.map(async (id) => {
       try {
-        const res = await getResourceDetail(id)
+        const res = await getResourceDetail(id, { silentError: true })
         resourceNameMap.value[id] = res.data.name
       } catch {
         // 资源不存在或无权限，展示 #id 兜底
@@ -675,11 +675,11 @@ async function handleAddBelongsTo() {
     fetchParents()
     fetchChildren()
     fetchTopology()
-  } catch { Message.error('添加失败') } finally { belongsToLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { belongsToLoading.value = false }
 }
 
 async function handleRemoveBelongsTo(relationId: number) {
-  try { await removeBelongsTo(relationId); Message.success('移除成功'); fetchParents(); fetchChildren(); fetchTopology() } catch { Message.error('移除失败') }
+  try { await removeBelongsTo(relationId); Message.success('移除成功'); fetchParents(); fetchChildren(); fetchTopology() } catch { /* 拦截器已提示 */ }
 }
 
 // ========== 关联关系 ==========
@@ -727,11 +727,11 @@ async function handleAddRelatesTo() {
     showRelatesToModal.value = false
     fetchRelations()
     fetchTopology()
-  } catch { Message.error('添加失败') } finally { relatesToLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { relatesToLoading.value = false }
 }
 
 async function handleRemoveRelatesTo(relationId: number) {
-  try { await removeRelatesTo(relationId); Message.success('移除成功'); fetchRelations(); fetchTopology() } catch { Message.error('移除失败') }
+  try { await removeRelatesTo(relationId); Message.success('移除成功'); fetchRelations(); fetchTopology() } catch { /* 拦截器已提示 */ }
 }
 
 onMounted(() => {

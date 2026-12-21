@@ -15,7 +15,9 @@
           </a-button>
         </a-space>
       </div>
+      <PageError v-if="loadError && !logs.length" description="变更日志加载失败" :loading="loading" @retry="fetchData" />
       <a-table
+        v-else
         :data="logs"
         :loading="loading"
         :columns="columns"
@@ -56,12 +58,13 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
-import { Message } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { getChangeLogs } from '../../api/changeLog'
 import type { IChangeLog, IChangeLogQuery } from '../../api/changeLog'
+import PageError from '../../components/PageError.vue'
 
 const loading = ref(false)
+const loadError = ref(false)
 const logs = ref<IChangeLog[]>([])
 const queryParams = reactive<IChangeLogQuery>({ change_type: undefined, page: 1, page_size: 20 })
 const pagination = reactive({ current: 1, pageSize: 20, total: 0, showTotal: true, showPageSize: true })
@@ -84,11 +87,12 @@ function formatTime(t: string) { return new Date(t).toLocaleString('zh-CN', { ye
 
 async function fetchData() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await getChangeLogs({ ...queryParams, page: pagination.current, page_size: pagination.pageSize })
     logs.value = res.data.items
     pagination.total = res.data.pagination.total
-  } catch { Message.error('获取变更日志失败') } finally { loading.value = false }
+  } catch { loadError.value = true } finally { loading.value = false }
 }
 
 function handleSearch() { pagination.current = 1; fetchData() }

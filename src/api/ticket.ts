@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios'
 import request from '../utils/request'
 import type { IPaginatedData, IPageParams } from '../types/common'
 
@@ -178,8 +179,8 @@ export function getTickets(params?: ITicketQuery) {
   return request.get<IPaginatedData<ITicket>>('/api/v1/tickets', { params })
 }
 
-export function getTicket(id: number) {
-  return request.get<ITicketDetail>(`/api/v1/tickets/${id}`)
+export function getTicket(id: number, config?: AxiosRequestConfig) {
+  return request.get<ITicketDetail>(`/api/v1/tickets/${id}`, config)
 }
 
 export function createTicket(data: ITicketCreate) {
@@ -220,10 +221,10 @@ export function getTicketAttachments(ticketId: number) {
 }
 
 // 上传：multipart/form-data，字段名固定为 file（不要手动设 Content-Type，交给浏览器带边界）
-export function uploadTicketAttachment(ticketId: number, file: File) {
+export function uploadTicketAttachment(ticketId: number, file: File, config?: AxiosRequestConfig) {
   const fd = new FormData()
   fd.append('file', file)
-  return request.post<ITicketAttachment>(`/api/v1/tickets/${ticketId}/attachments`, fd)
+  return request.post<ITicketAttachment>(`/api/v1/tickets/${ticketId}/attachments`, fd, config)
 }
 
 export function deleteTicketAttachment(ticketId: number, attachmentId: number) {

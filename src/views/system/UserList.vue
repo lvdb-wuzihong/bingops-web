@@ -19,7 +19,9 @@
 
     <!-- 表格 -->
     <a-card class="table-card" :bordered="false">
+      <PageError v-if="loadError && !tableData.length" description="用户列表加载失败" :loading="loading" @retry="fetchData" />
       <a-table
+        v-else
         :data="tableData"
         :columns="columns"
         :loading="loading"
@@ -143,8 +145,10 @@ import type { IRole } from '../../types/role'
 import { getUserList, createUser, updateUser, deleteUser, assignUserRoles } from '../../api/user'
 import { getRoleList } from '../../api/role'
 import { IconPlus, IconEdit, IconDelete, IconUserGroup } from '@arco-design/web-vue/es/icon'
+import PageError from '../../components/PageError.vue'
 
 const loading = ref(false)
+const loadError = ref(false)
 const keyword = ref('')
 const tableData = ref<IUser[]>([])
 const pagination = reactive({ current: 1, pageSize: 20, total: 0, showTotal: true, showPageSize: true })
@@ -161,11 +165,12 @@ const columns = [
 
 async function fetchData() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await getUserList({ page: pagination.current, page_size: pagination.pageSize, keyword: keyword.value || undefined })
     tableData.value = res.data.items
     pagination.total = res.data.pagination.total
-  } finally {
+  } catch { loadError.value = true } finally {
     loading.value = false
   }
 }
@@ -198,7 +203,7 @@ async function handleCreateSubmit() {
     Message.success('创建成功')
     createVisible.value = false
     fetchData()
-  } finally { createLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { createLoading.value = false }
 }
 
 // --- 编辑 ---
@@ -220,7 +225,7 @@ async function handleEditSubmit() {
     Message.success('更新成功')
     editVisible.value = false
     fetchData()
-  } finally { editLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { editLoading.value = false }
 }
 
 // --- 删除 ---
@@ -278,7 +283,7 @@ async function handleRoleSubmit() {
     Message.success('角色分配成功')
     roleVisible.value = false
     fetchData()
-  } finally { roleLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { roleLoading.value = false }
 }
 
 onMounted(() => { fetchData(); fetchRoles() })

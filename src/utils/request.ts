@@ -1,13 +1,28 @@
 import axios from 'axios'
-import type { AxiosInstance, AxiosRequestConfig, InternalAxiosRequestConfig, AxiosResponse } from 'axios'
+import type { AxiosError, AxiosInstance, AxiosRequestConfig, InternalAxiosRequestConfig, AxiosResponse } from 'axios'
 import { Message } from '@arco-design/web-vue'
 import type { IApiResponse } from '../types/common'
 import type { IRefreshRequest } from '../types/auth'
 
 declare module 'axios' {
   interface AxiosRequestConfig<D = any> {
-    /* 静默错误提示：为 true 时拦截器不弹 Message，由调用方按业务语义自行提示 */
+    /* 静默错误提示：为 true 时拦截器不弹 Message，由调用方按业务语义自行提示（reject 的 error.message 已归一为友好文案） */
     silentError?: boolean
+    /* 401 刷新 Token 后的重试标记，避免无限刷新 */
+    _retry?: boolean
+  }
+}
+
+/** 业务信封错误（HTTP 200 + code 非 0）：保留 code 与友好 message，页面 catch 可通过 instanceof ApiError 区分 */
+export class ApiError extends Error {
+  code?: number
+  status?: number
+
+  constructor(message: string, opts?: { code?: number; status?: number }) {
+    super(message)
+    this.name = 'ApiError'
+    if (opts?.code !== undefined) this.code = opts.code
+    if (opts?.status !== undefined) this.status = opts.status
   }
 }
 
@@ -21,16 +36,22 @@ const service: AxiosInstance = axios.create({
 
 // 是否正在刷新 Token
 let isRefreshing = false
-// 等待刷新完成的请求队列
-let refreshSubscribers: Array<(token: string) => void> = []
-
-function onRefreshed(token: string) {
-  refreshSubscribers.forEach((cb) => cb(token))
-  refreshSubscribers = []
+// 是否已触发会话失效跳转（避免并发 401 重复跳转）
+let isLoggingOut = false
+// 等待刷新完成的请求队列：刷新失败时必须全部 reject，否则排队请求永远挂起
+interface IRefreshSubscriber {
+  resolve: (token: string) => void
+  reject: (reason: unknown) => void
 }
+let refreshSubscribers: IRefreshSubscriber[] = []
 
-function addRefreshSubscriber(cb: (token: string) => void) {
-  refreshSubscribers.push(cb)
+function settleRefreshSubscribers(token: string | null, error?: unknown) {
+  const subscribers = refreshSubscribers
+  refreshSubscribers = []
+  for (const sub of subscribers) {
+    if (token) sub.resolve(token)
+    else sub.reject(error ?? new Error('登录已过期，请重新登录'))
+  }
 }
 
 // 请求拦截器
@@ -71,25 +92,92 @@ function isAuthEndpoint(config?: InternalAxiosRequestConfig): boolean {
   return AUTH_ENDPOINTS.some((u) => config?.url?.includes(u) ?? false)
 }
 
-// 后端认证错误消息为英文，透传前转中文
-const AUTH_ERROR_MESSAGES: Array<[RegExp, string]> = [
+// 后端英文错误消息 → 中文（未命中保留原文兜底）
+const KNOWN_ERROR_MESSAGES: Array<[RegExp, string]> = [
   [/invalid username or password/i, '用户名或密码错误'],
   [/account is disabled/i, '账号已被禁用'],
   [/user not found/i, '用户不存在或已禁用'],
   [/invalid or expired refresh token/i, '登录已过期，请重新登录'],
   [/invalid.*(otp|verification code)|incorrect.*(otp|code)|(otp|code).*invalid/i, '动态验证码错误，请重试'],
   [/(ticket|setup).*(expired|invalid)|(expired|invalid).*(ticket|setup|otp)/i, '验证已过期，请返回重新登录'],
+  [/old password.*(incorrect|wrong|invalid)|incorrect.*(old )?password/i, '当前密码不正确'],
   [/lock(ed)?|too many (failed )?attempts/i, '尝试次数过多，账号已被临时锁定'],
+  [/internal server error/i, '服务暂时异常，请稍后重试'],
+  [/timeout|timed out/i, '请求超时，请检查网络后重试'],
+  [/permission denied|forbidden|not allowed/i, '没有权限执行此操作'],
+  [/not found/i, '请求的资源不存在'],
+  [/conflict|already exists|duplicate/i, '数据已存在或状态冲突，请刷新后重试'],
 ]
 
-function translateAuthMessage(raw: string): string {
-  const hit = AUTH_ERROR_MESSAGES.find(([re]) => re.test(raw))
-  return hit ? hit[1] : raw
+/** 翻译已知英文错误；未命中返回 null 由调用方决定兜底 */
+function translateKnownMessage(raw: string): string | null {
+  const hit = KNOWN_ERROR_MESSAGES.find(([re]) => re.test(raw))
+  return hit ? hit[1] : null
 }
 
-function authErrorMessage(error: { response?: { data?: { message?: string } } }): string {
-  const raw = error.response?.data?.message || ''
-  return translateAuthMessage(raw) || '登录失败'
+/** 统一消息归一：已知英文翻译为中文，其余原文保留，空串走 fallback */
+function normalizeMessage(raw: string, fallback = '请求失败'): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return fallback
+  return translateKnownMessage(trimmed) || trimmed
+}
+
+interface IBackendErrorBody {
+  message?: unknown
+  detail?: unknown
+}
+
+/** 从后端错误信封 { code, message, data }（或 FastAPI 422 的 detail）里取出可读原因 */
+function extractBackendMessage(data: unknown): string {
+  if (typeof data === 'string') return data.trim()
+  if (!data || typeof data !== 'object') return ''
+  const body = data as IBackendErrorBody
+  if (typeof body.message === 'string' && body.message.trim()) return body.message.trim()
+  if (typeof body.detail === 'string' && body.detail.trim()) return body.detail.trim()
+  if (Array.isArray(body.detail)) {
+    const msgs = body.detail
+      .map((item) => (item && typeof item === 'object' && typeof (item as { msg?: unknown }).msg === 'string'
+        ? (item as { msg: string }).msg
+        : ''))
+      .filter(Boolean)
+    if (msgs.length) return msgs.join('；')
+  }
+  return ''
+}
+
+// HTTP 状态码兜底文案（后端未给 message 时使用）
+const STATUS_FALLBACK: Record<number, string> = {
+  400: '请求参数有误，请检查后重试',
+  401: '登录已过期，请重新登录',
+  403: '没有权限执行此操作',
+  404: '请求的资源不存在',
+  408: '请求超时，请检查网络后重试',
+  409: '操作与当前数据状态冲突，请刷新后重试',
+  422: '提交的数据不符合要求，请检查后重试',
+  423: '操作已被锁定，请稍后重试',
+  429: '操作过于频繁，请稍后重试',
+  500: '服务暂时异常，请稍后重试',
+  502: '网关异常，请稍后重试',
+  503: '服务暂时不可用，请稍后重试',
+  504: '网关超时，请稍后重试',
+}
+
+/** 非 2xx HTTP 错误的用户可读文案：优先后端信封 message，其次状态码兜底，最后网络/超时判断 */
+function resolveHttpErrorMessage(error: AxiosError): string {
+  const status = error.response?.status
+  const raw = extractBackendMessage(error.response?.data)
+  if (raw) return normalizeMessage(raw, (status && STATUS_FALLBACK[status]) || '请求失败')
+  if (status && STATUS_FALLBACK[status]) return STATUS_FALLBACK[status]
+  if (error.code === 'ECONNABORTED' || /timeout/i.test(error.message || '')) {
+    return '请求超时，请检查网络后重试'
+  }
+  if (!error.response) return '网络连接失败，请检查网络或稍后重试'
+  return '请求失败，请稍后重试'
+}
+
+function authErrorMessage(error: AxiosError): string {
+  const raw = extractBackendMessage(error.response?.data)
+  return normalizeMessage(raw, '登录失败')
 }
 
 service.interceptors.response.use(
@@ -98,33 +186,45 @@ service.interceptors.response.use(
     // 二进制响应（附件下载等 responseType=blob）不走统一信封校验：Blob 上没有 code 字段
     if (data instanceof Blob || data instanceof ArrayBuffer) return response
     if (data.code !== 0) {
-      // 认证/MFA 端点的信封级错误（HTTP 200 + code 非 0）同样透传中文映射
-      const message = isAuthEndpoint(response.config)
-        ? translateAuthMessage(data.message || '')
-        : data.message || '请求失败'
+      // 信封级错误（HTTP 200 + code 非 0）：透传后端 message 并统一翻译已知英文
+      const message = normalizeMessage(data.message || '', '请求失败')
       // silentError：调用方自行提示（如按业务语义引导改用禁用），拦截器不再重复弹错
-      if (!response.config.silentError) Message.error(message || '请求失败')
-      return Promise.reject(new Error(message || '请求失败'))
+      if (!response.config.silentError) Message.error(message)
+      return Promise.reject(new ApiError(message, { code: data.code, status: response.status }))
     }
     return response
   },
-  async (error) => {
+  async (error: AxiosError) => {
     const status = error.response?.status
     const originalRequest = error.config
 
     // 认证/MFA 端点：透传后端原因（不进刷新流程，防止登录页整页刷新吞掉提示）
     if (status && AUTH_PASSTHROUGH_STATUS.includes(status) && isAuthEndpoint(originalRequest)) {
-      Message.error(authErrorMessage(error))
+      const message = authErrorMessage(error)
+      error.message = message
+      if (!originalRequest?.silentError) Message.error(message)
+      return Promise.reject(error)
+    }
+
+    // 无原始请求配置（极少数底层异常）：直接归一文案提示，不进入刷新流程
+    if (!originalRequest) {
+      const message = resolveHttpErrorMessage(error)
+      error.message = message
+      Message.error(message)
       return Promise.reject(error)
     }
 
     // 401 自动刷新 Token
     if (status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
-        return new Promise((resolve) => {
-          addRefreshSubscriber((token: string) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`
-            resolve(service(originalRequest))
+        originalRequest._retry = true
+        return new Promise((resolve, reject) => {
+          refreshSubscribers.push({
+            resolve: (token: string) => {
+              originalRequest.headers.Authorization = `Bearer ${token}`
+              resolve(service(originalRequest))
+            },
+            reject,
           })
         })
       }
@@ -134,7 +234,9 @@ service.interceptors.response.use(
 
       const refreshToken = localStorage.getItem('refresh_token')
       if (!refreshToken) {
-        handleLogout()
+        isRefreshing = false
+        settleRefreshSubscribers(null)
+        handleLogout('登录已过期，请重新登录')
         return Promise.reject(error)
       }
 
@@ -147,34 +249,41 @@ service.interceptors.response.use(
         localStorage.setItem('access_token', access_token)
         localStorage.setItem('refresh_token', newRefreshToken)
         isRefreshing = false
-        onRefreshed(access_token)
+        settleRefreshSubscribers(access_token)
 
         originalRequest.headers.Authorization = `Bearer ${access_token}`
         return service(originalRequest)
-      } catch {
+      } catch (refreshError) {
         isRefreshing = false
-        handleLogout()
+        settleRefreshSubscribers(null, refreshError)
+        handleLogout('登录已过期，请重新登录')
         return Promise.reject(error)
       }
     }
 
-    // silentError：调用方自行提示（如按业务语义引导改用禁用），拦截器不再弹通用错误
-    if (originalRequest?.silentError) return Promise.reject(error)
-
-    const messages: Record<number, string> = {
-      401: '登录已过期，请重新登录',
-      403: '拒绝访问',
-      404: '请求资源不存在',
-      500: '服务器错误',
-      502: '网关错误',
-      503: '服务不可用',
+    // 刷新后仍 401：会话已失效，回登录页并保留过期提示
+    if (status === 401) {
+      handleLogout('登录已过期，请重新登录')
+      return Promise.reject(error)
     }
-    Message.error(messages[status] || error.message || '网络异常')
+
+    // 统一归一错误文案并回写到 error.message：silentError 调用方（如删除失败引导禁用）也能直接展示中文原因
+    const message = resolveHttpErrorMessage(error)
+    error.message = message
+
+    // silentError：调用方自行提示（如按业务语义引导改用禁用），拦截器不再弹通用错误
+    if (originalRequest.silentError) return Promise.reject(error)
+
+    Message.error(message)
     return Promise.reject(error)
   }
 )
 
-function handleLogout() {
+function handleLogout(notice?: string) {
+  if (isLoggingOut) return
+  isLoggingOut = true
+  // 整页跳转会清空 Message，登录页接管这条提示（sessionStorage 跨刷新保留）
+  if (notice) sessionStorage.setItem('login_notice', notice)
   localStorage.removeItem('access_token')
   localStorage.removeItem('refresh_token')
   // 保留退出前完整路径，重新登录后回跳；登录页自身发起的请求 401 不再拼 redirect（防死循环）

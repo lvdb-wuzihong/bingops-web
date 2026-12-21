@@ -124,7 +124,7 @@ async function fetchDetail() {
       const rb = await getRunbook(res.data.runbook_id)
       runbookName.value = rb.data.name
     } catch { runbookName.value = `Runbook #${res.data.runbook_id}` }
-  } catch { Message.error('获取执行详情失败') } finally { loading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
 // 活跃态轮询刷新步骤状态

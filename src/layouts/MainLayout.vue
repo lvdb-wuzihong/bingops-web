@@ -294,7 +294,7 @@ async function handleChangePassword() {
     await userStore.logout()
     router.push('/auth/login')
   } catch {
-    Message.error('密码修改失败，请检查当前密码是否正确')
+    // 错误原因由请求拦截器统一提示
   } finally {
     pwdLoading.value = false
   }

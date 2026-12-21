@@ -18,7 +18,9 @@
           </a-button>
         </a-space>
       </div>
+      <PageError v-if="loadError && !tableData.length" description="执行记录加载失败" :loading="loading" @retry="fetchData" />
       <a-table
+        v-else
         :data="tableData"
         :loading="loading"
         :columns="columns"
@@ -70,10 +72,12 @@ import * as jobApi from '../../api/job'
 import { EXECUTION_STATUS_MAP, executionStatus, isActiveStatus } from '../../api/job'
 import type { IExecution, IRunbook } from '../../api/job'
 import ExecuteJobModal from './components/ExecuteJobModal.vue'
+import PageError from '../../components/PageError.vue'
 
 const router = useRouter()
 
 const loading = ref(false)
+const loadError = ref(false)
 const tableData = ref<IExecution[]>([])
 const queryParams = reactive({ status: undefined as string | undefined, runbook_id: undefined as number | undefined })
 const pagination = reactive({ current: 1, pageSize: 15, total: 0, showTotal: true, showPageSize: true })
@@ -92,6 +96,7 @@ const columns = [
 
 async function fetchData() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await jobApi.getExecutions({
       status: queryParams.status,
@@ -101,7 +106,7 @@ async function fetchData() {
     })
     tableData.value = res.data.items
     pagination.total = res.data.pagination.total
-  } catch { Message.error('获取执行记录失败') } finally { loading.value = false }
+  } catch { loadError.value = true } finally { loading.value = false }
 }
 
 // 存在活跃态执行时自动轮询刷新

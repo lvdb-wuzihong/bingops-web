@@ -29,7 +29,9 @@
         </a-space>
       </div>
 
+      <PageError v-if="loadError && !tickets.length" description="工单列表加载失败" :loading="loading" @retry="fetchData" />
       <a-table
+        v-else
         :data="tickets"
         :loading="loading"
         :columns="columns"
@@ -407,6 +409,7 @@ import { getApps } from '../../api/app'
 import type { IBusinessApp } from '../../api/app'
 import { useUserStore } from '../../stores/user'
 import TicketAttachments from './components/TicketAttachments.vue'
+import PageError from '../../components/PageError.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -453,6 +456,7 @@ function formatTime(t: string | null) {
 
 // ========== 列表 ==========
 const loading = ref(false)
+const loadError = ref(false)
 const tickets = ref<ITicket[]>([])
 const filters = reactive({ keyword: '', status: undefined as string | undefined, ticket_type: undefined as string | undefined, priority: undefined as string | undefined, group_id: undefined as number | undefined, catalog_item_id: undefined as number | undefined })
 const pagination = reactive({ current: 1, pageSize: 20, total: 0, showTotal: true, showPageSize: true })
@@ -472,6 +476,7 @@ const columns = [
 
 async function fetchData() {
   loading.value = true
+  loadError.value = false
   try {
     const res = await ticketApi.getTickets({
       keyword: filters.keyword || undefined,
@@ -485,7 +490,7 @@ async function fetchData() {
     })
     tickets.value = res.data.items
     pagination.total = res.data.pagination.total
-  } catch { Message.error('获取工单列表失败') } finally { loading.value = false }
+  } catch { loadError.value = true } finally { loading.value = false }
 }
 
 function handleSearch() { pagination.current = 1; fetchData() }
@@ -611,7 +616,7 @@ async function uploadPendingAttachments(ticketId: number): Promise<number> {
     const file = item.file
     if (!file) continue
     try {
-      await ticketApi.uploadTicketAttachment(ticketId, file)
+      await ticketApi.uploadTicketAttachment(ticketId, file, { silentError: true })
       ok++
     } catch (e) {
       failed.push(file.name)
@@ -680,7 +685,7 @@ async function handleSubmit() {
       Message.success('编辑成功')
       if (detailVisible.value && editingId.value) openDetail(editingId.value)
     }
-  } catch { Message.error('操作失败') } finally { formLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { formLoading.value = false }
 }
 
 // ========== 详情 ==========
@@ -695,9 +700,12 @@ function onAttachmentsChanged(list: ITicketDetail['attachments']) {
 async function openDetail(id: number) {
   detailVisible.value = true
   try {
-    detail.value = (await ticketApi.getTicket(id)).data
+    detail.value = (await ticketApi.getTicket(id, { silentError: true })).data
     resolveTargetNames(detail.value.target_resource_ids || [])
-  } catch { Message.error('工单不存在或无权限'); detailVisible.value = false }
+  } catch {
+    Message.error('工单不存在或无权限')
+    detailVisible.value = false
+  }
 }
 
 // 执行目标名称回显：按 id 批量取 name
@@ -708,7 +716,7 @@ async function resolveTargetNames(ids: number[]) {
   if (!ids.length) return
   const entries = await Promise.all(ids.map(async (id): Promise<[number, string]> => {
     try {
-      const r = await getResourceDetail(id)
+      const r = await getResourceDetail(id, { silentError: true })
       return [id, r.data.name]
     } catch { return [id, `#${id}`] }
   }))
@@ -738,7 +746,7 @@ async function handleDelete() {
     Message.success('删除成功')
     detailVisible.value = false
     fetchData()
-  } catch { Message.error('删除失败') }
+  } catch { /* 拦截器已提示 */ }
 }
 
 // ========== 指派/转派（人工改派，候选接口仅在此场景使用） ==========
@@ -778,7 +786,7 @@ async function handleAssign() {
     assignVisible.value = false
     openDetail(detail.value.id)
     fetchData()
-  } catch { Message.error('指派失败') } finally { assignLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { assignLoading.value = false }
 }
 
 // ========== 状态流转 ==========
@@ -804,7 +812,7 @@ async function handleStatusChange() {
     statusModalVisible.value = false
     openDetail(detail.value.id)
     fetchData()
-  } catch { Message.error('状态流转失败') } finally { statusLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { statusLoading.value = false }
 }
 
 // ========== 审批 ==========
@@ -897,7 +905,7 @@ async function openDispatchModal() {
   targetResourceOptions.value = []
   // 存量目标回显：候选已过滤 running，已选 ID 不在首屏候选中，逐个拉详情补选项
   if (dispatchForm.target_ids.length) {
-    const details = await Promise.allSettled(dispatchForm.target_ids.map(id => getResourceDetail(id)))
+    const details = await Promise.allSettled(dispatchForm.target_ids.map(id => getResourceDetail(id, { silentError: true })))
     const extra: IResourceOption[] = []
     for (const d of details) {
       if (d.status === 'fulfilled') {
@@ -962,7 +970,7 @@ async function handleComment() {
     await ticketApi.addTicketComment(detail.value.id, commentText.value.trim())
     commentText.value = ''
     openDetail(detail.value.id)
-  } catch { Message.error('评论失败') } finally { commentLoading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { commentLoading.value = false }
 }
 
 // ========== 封禁窗口 ==========
