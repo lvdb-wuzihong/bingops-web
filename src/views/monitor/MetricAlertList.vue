@@ -57,13 +57,15 @@
         <a-col :span="14">
           <div class="chart-card">
             <h5 class="chart-title">每日告警趋势</h5>
-            <div ref="trendChartRef" class="chart-box"></div>
+            <div ref="trendChartRef" v-show="hasTrendData" class="chart-box"></div>
+            <a-empty v-if="!hasTrendData" class="chart-empty" description="暂无趋势数据" />
           </div>
         </a-col>
         <a-col :span="10">
           <div class="chart-card">
             <h5 class="chart-title">来源分布（firing）</h5>
-            <div ref="sourceChartRef" class="chart-box"></div>
+            <div ref="sourceChartRef" v-show="hasSourceData" class="chart-box"></div>
+            <a-empty v-if="!hasSourceData" class="chart-empty" description="暂无来源数据" />
           </div>
         </a-col>
       </a-row>
@@ -139,18 +141,19 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, nextTick } from 'vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { BarChart, PieChart } from 'echarts/charts'
 import { TooltipComponent, LegendComponent, GridComponent } from 'echarts/components'
-import * as echarts from 'echarts/core'
 import * as alertApi from '../../api/alert'
 // 级别文案集中到 api 层（与规则页共用夜莺分级口径），别名保留模板里的旧名
 import { SEVERITY_MAP as severityMap, VERDICT_MAP } from '../../api/alert'
 import type { IAlertEvent, IAlertStatsSummary } from '../../api/alert'
 import { useUserNames } from '../../composables/useUserNames'
+import { useECharts } from '../../composables/useECharts'
+import { CHART_INK, CHART_PALETTE, DONUT_ITEM_STYLE, axisTooltip, itemTooltip, chartLegend, categoryAxis, valueAxis } from '../../utils/chart'
 
 use([CanvasRenderer, BarChart, PieChart, TooltipComponent, LegendComponent, GridComponent])
 
@@ -231,6 +234,10 @@ async function fetchAll() {
   const [byDay, bySource] = await Promise.all([fetchSummary('day'), fetchSummary('source')])
   // KPI 用 day 维度汇总（含时间窗过滤）
   if (byDay) summary.value = byDay
+  // 先置空态开关再等 DOM 可见，避免 ECharts 初始化到 display:none 的容器
+  hasTrendData.value = (byDay?.groups?.length ?? 0) > 0
+  hasSourceData.value = (bySource?.groups?.length ?? 0) > 0
+  await nextTick()
   renderTrendChart(byDay)
   renderSourceChart(bySource)
 }
@@ -293,55 +300,48 @@ function detailsText(record: IAlertEvent): string {
 
 const trendChartRef = ref<HTMLElement>()
 const sourceChartRef = ref<HTMLElement>()
-let trendChart: echarts.ECharts | null = null
-let sourceChart: echarts.ECharts | null = null
+const trendChart = useECharts(trendChartRef)
+const sourceChart = useECharts(sourceChartRef)
+const hasTrendData = ref(false)
+const hasSourceData = ref(false)
 
 function renderTrendChart(byDay: IAlertStatsSummary | null) {
-  if (!trendChartRef.value) return
-  trendChart ??= echarts.init(trendChartRef.value)
   const groups = [...(byDay?.groups ?? [])].sort((a, b) => a.key.localeCompare(b.key))
+  hasTrendData.value = groups.length > 0
   trendChart.setOption({
-    tooltip: { trigger: 'axis', backgroundColor: '#ffffff', borderColor: '#d6e4ff', textStyle: { color: '#1d39c4' } },
-    legend: { data: ['firing', 'resolved', 'error'], bottom: 0, textStyle: { color: '#597ef7' } },
-    grid: { left: 40, right: 16, top: 20, bottom: 46 },
-    xAxis: { type: 'category', data: groups.map(g => g.key), axisLabel: { color: '#4e5969' } },
-    yAxis: { type: 'value', minInterval: 1, axisLabel: { color: '#4e5969' } },
+    tooltip: axisTooltip(),
+    legend: chartLegend({ bottom: 0, data: ['firing', 'resolved', 'error'] }),
+    grid: { left: 8, right: 16, top: 20, bottom: 36, containLabel: true },
+    xAxis: categoryAxis(groups.map(g => g.key)),
+    yAxis: valueAxis(),
     series: [
-      { name: 'firing', type: 'bar', stack: 'total', data: groups.map(g => g.firing_count), itemStyle: { color: STATUS_COLORS.firing } },
-      { name: 'resolved', type: 'bar', stack: 'total', data: groups.map(g => g.resolved_count), itemStyle: { color: STATUS_COLORS.resolved } },
-      { name: 'error', type: 'bar', stack: 'total', data: groups.map(g => g.error_count), itemStyle: { color: STATUS_COLORS.error } },
+      { name: 'firing', type: 'bar', stack: 'total', barMaxWidth: 18, data: groups.map(g => g.firing_count), itemStyle: { color: STATUS_COLORS.firing } },
+      { name: 'resolved', type: 'bar', stack: 'total', barMaxWidth: 18, data: groups.map(g => g.resolved_count), itemStyle: { color: STATUS_COLORS.resolved } },
+      { name: 'error', type: 'bar', stack: 'total', barMaxWidth: 18, data: groups.map(g => g.error_count), itemStyle: { color: STATUS_COLORS.error } },
     ],
   })
 }
 
 function renderSourceChart(bySource: IAlertStatsSummary | null) {
-  if (!sourceChartRef.value) return
-  sourceChart ??= echarts.init(sourceChartRef.value)
   const data = (bySource?.groups ?? []).map((g, i) => ({
     name: g.key,
     value: g.firing_count,
-    itemStyle: { color: ['#165dff', '#00b42a', '#ff7d00', '#722ed1', '#14c9c9'][i % 5] },
+    itemStyle: { color: CHART_PALETTE[i % CHART_PALETTE.length] },
   }))
+  hasSourceData.value = data.length > 0
   sourceChart.setOption({
-    tooltip: { trigger: 'item', backgroundColor: '#ffffff', borderColor: '#d6e4ff', textStyle: { color: '#1d39c4' } },
-    legend: { bottom: 0, textStyle: { color: '#597ef7' } },
-    series: [{ type: 'pie', radius: ['42%', '68%'], center: ['50%', '44%'], data, label: { color: '#4e5969' } }],
+    tooltip: itemTooltip({ formatter: '{b}：{c} 个（{d}%）' }),
+    legend: chartLegend({ bottom: 0 }),
+    series: [{
+      type: 'pie', radius: ['42%', '68%'], center: ['50%', '42%'], avoidLabelOverlap: true,
+      itemStyle: { ...DONUT_ITEM_STYLE }, data,
+      label: { color: CHART_INK.text, fontSize: 11 },
+    }],
   })
-}
-
-function handleResize() {
-  trendChart?.resize()
-  sourceChart?.resize()
 }
 
 onMounted(() => {
   fetchAll()
-  window.addEventListener('resize', handleResize)
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', handleResize)
-  trendChart?.dispose()
-  sourceChart?.dispose()
 })
 </script>
 
@@ -358,8 +358,8 @@ onBeforeUnmount(() => {
   padding: $spacing-sm $spacing-md;
   display: flex; flex-direction: column; gap: 4px;
 }
-.kpi-label { font-size: $font-size-xs; color: $text-secondary; }
-.kpi-value { font-size: 24px; font-weight: 600; color: $text-primary; }
+.kpi-label { font-size: $font-size-xs; color: $text-hint; }
+.kpi-value { font-size: 24px; font-weight: 600; color: $text-body; }
 .kpi-sm { font-size: 18px; }
 .kpi-danger { color: $color-danger; }
 
@@ -368,12 +368,13 @@ onBeforeUnmount(() => {
   background: $bg-card; border: 1px solid $border-color-light; border-radius: $radius-md;
   padding: $spacing-sm $spacing-md;
 }
-.chart-title { margin: 0 0 $spacing-xs; font-size: $font-size-sm; color: $text-secondary; }
+.chart-title { margin: 0 0 $spacing-xs; font-size: $font-size-sm; font-weight: 600; color: $text-primary; }
 .chart-box { height: 220px; }
+.chart-empty { padding: 64px 0; }
 
 .rule-code { font-weight: 500; color: $text-primary; }
-.rule-name { font-size: $font-size-xs; color: $text-secondary; }
-.muted { font-size: $font-size-xs; color: $text-disabled; }
+.rule-name { font-size: $font-size-xs; color: $text-hint; }
+.muted { font-size: $font-size-xs; color: $text-hint; }
 .live-text { color: $color-danger; }
 .ticket-id { color: $color-primary; }
 .details-cell { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

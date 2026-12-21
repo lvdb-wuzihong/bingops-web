@@ -8,38 +8,70 @@
       </a-radio-group>
     </div>
 
-    <!-- 拓扑图（BlueKing 式：语义分组侧栏 + 层次布局卡片节点） -->
+    <!-- 拓扑图：语义分组侧栏 + 层次布局卡片节点 -->
     <div v-show="viewMode === 'graph'" class="topo-body">
-      <div class="topo-sidebar">
-        <h5>关联关系</h5>
+      <aside class="topo-sidebar">
+        <div class="side-head">
+          <span class="side-title">关联关系</span>
+          <span v-if="topoData" class="side-count">{{ topoData.edges.length }} 条</span>
+        </div>
         <template v-if="centerRelationGroups.length">
           <div v-for="g in centerRelationGroups" :key="g.label" class="rel-group">
             <div class="rel-group-label">{{ g.label }}</div>
             <div v-for="item in g.items" :key="item.modelName" class="rel-group-item">
-              <span class="rel-model">{{ item.modelName }}</span>
+              <span class="rel-dot" :style="{ background: item.color }" />
+              <span class="rel-model" :title="item.modelName">{{ item.modelName }}</span>
               <span class="rel-count">{{ item.count }}</span>
             </div>
           </div>
         </template>
-        <p v-else class="rel-empty">当前资源暂无直接关系</p>
-      </div>
+        <div v-else class="side-empty">
+          <p>当前资源暂无直接关系</p>
+          <span>可从「列表管理」手动添加从属 / 关联</span>
+        </div>
+
+        <div class="edge-legend">
+          <div class="edge-legend-title">关系类型</div>
+          <div class="edge-legend-item"><i class="edge-swatch belongs" />从属关系（宿主 → 子级）</div>
+          <div class="edge-legend-item"><i class="edge-swatch relates" />关联关系（当前 ↔ 对端）</div>
+        </div>
+      </aside>
+
       <div class="topo-main">
         <div class="graph-toolbar">
-          <a-tag v-if="topoData?.truncated" color="orangered" size="small">高扇出截断，仅展示部分邻居</a-tag>
-          <span class="toolbar-label">深度</span>
-          <a-select v-model="depth" size="small" style="width: 64px" @change="fetchTopology">
-            <a-option :value="1">1</a-option>
-            <a-option :value="2">2</a-option>
-            <a-option :value="3">3</a-option>
-          </a-select>
-          <a-button size="small" @click="fetchTopology">
-            <template #icon><icon-refresh /></template>
-          </a-button>
+          <div class="toolbar-left">
+            <a-tag v-if="topoData?.truncated" color="orangered" size="small">高扇出截断，仅展示部分邻居</a-tag>
+            <span class="toolbar-label">展开深度</span>
+            <a-select v-model="depth" size="small" style="width: 72px" @change="fetchTopology">
+              <a-option :value="1">1 层</a-option>
+              <a-option :value="2">2 层</a-option>
+              <a-option :value="3">3 层</a-option>
+            </a-select>
+            <a-button size="small" @click="fetchTopology">
+              <template #icon><icon-refresh /></template>
+            </a-button>
+          </div>
+          <a-space size="mini">
+            <a-tooltip content="放大">
+              <a-button size="small" @click="zoomIn"><template #icon><icon-zoom-in /></template></a-button>
+            </a-tooltip>
+            <a-tooltip content="缩小">
+              <a-button size="small" @click="zoomOut"><template #icon><icon-zoom-out /></template></a-button>
+            </a-tooltip>
+            <a-tooltip content="适配画布">
+              <a-button size="small" @click="fitGraph"><template #icon><icon-fullscreen /></template></a-button>
+            </a-tooltip>
+          </a-space>
         </div>
-        <a-spin :loading="topoLoading" style="width: 100%">
-          <div ref="graphRef" class="topo-chart"></div>
-        </a-spin>
-        <p class="graph-tip">拖拽平移、滚轮缩放；双击节点展开该节点的一度关系；宿主在左、子级与关联在右，卡片角标为模型。</p>
+        <div class="canvas-shell">
+          <a-spin :loading="topoLoading" style="width: 100%">
+            <div ref="graphRef" class="topo-chart"></div>
+          </a-spin>
+          <div v-if="!topoLoading && !hasTopoNodes" class="canvas-empty">
+            <a-empty description="暂无关系拓扑数据" />
+          </div>
+        </div>
+        <p class="graph-tip">拖拽平移 · 滚轮缩放 · 双击节点展开一度关系；宿主在左、子级与关联在右，节点副行为模型名称，右上角圆点为资源状态。</p>
       </div>
     </div>
 
@@ -152,7 +184,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { Message } from '@arco-design/web-vue'
-import { IconPlus, IconDelete, IconRefresh } from '@arco-design/web-vue/es/icon'
+import { IconPlus, IconDelete, IconRefresh, IconZoomIn, IconZoomOut, IconFullscreen } from '@arco-design/web-vue/es/icon'
 import { BaseNode, ExtensionCategory, Graph, register } from '@antv/g6'
 import type { DisplayObject, Group } from '@antv/g'
 import type { BaseNodeStyleProps, EdgeData, ElementDatum, GraphData, IElementEvent, NodeData, PluginOptions } from '@antv/g6'
@@ -164,27 +196,24 @@ import {
 import type { IBelongsToRelation, IRelatesToRelation, ITopologyData, ITopologyEdge, ITopologyNode } from '../../../api/relationship'
 import { getResourceDetail } from '../../../api/cmdb'
 import { iconUriFor } from '../../../assets/brand-icons'
+import { hexToRgba } from '../../../utils/chart'
 
 const props = defineProps<{ resourceId: number }>()
 
 // ========== BlueKing 式卡片节点（自定义 G6 元素） ==========
-const CARD_W = 208
-const CARD_H = 48
-const ICON_BLOCK = 32
+const CARD_W = 240
+const CARD_H = 56
+const ICON_BLOCK = 34
 
 type CardAttributes = Required<BaseNodeStyleProps> & {
   color: string
   isCenter: boolean
   name: string
-  modelCode: string | null
+  modelName: string
+  statusColor: string
   abbr: string
   // 品牌图标 data URI（阿里云/谷歌云/AWS/K8S 等）；无匹配时为 null 走字母兜底
   iconUri: string | null
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-  const h = hex.replace('#', '')
-  return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}, ${alpha})`
 }
 
 // 模型缩写：下划线分段取首字母（aliyun_ecs → AE；k8s_node → KN）
@@ -195,37 +224,79 @@ function modelAbbr(code: string | null): string {
   return code.slice(0, 2).toUpperCase()
 }
 
+function truncName(name: string, max = 12): string {
+  return name.length > max ? `${name.slice(0, max)}…` : name
+}
+
+// 资源状态圆点 / 文案
+const STATUS_DOT: Record<string, string> = {
+  running: '#00b42a', ready: '#00b42a', succeeded: '#00b42a',
+  stopped: '#f53f3f', failed: '#f53f3f', not_ready: '#f53f3f',
+  pending: '#ff7d00', maintenance: '#ff7d00',
+}
+const STATUS_TEXT: Record<string, string> = {
+  running: '运行中', ready: '就绪', not_ready: '未就绪', stopped: '已停止',
+  pending: '启动中', failed: '异常', succeeded: '已完成', maintenance: '维护中', unknown: '未知',
+}
+function statusDotColor(status: string | null | undefined): string {
+  return (status && STATUS_DOT[status]) || '#c9cdd4'
+}
+function statusLabel(status: string | null | undefined): string {
+  return status ? (STATUS_TEXT[status] || status) : '未知'
+}
+
+// 模型分类色板（按首次出现顺序取色，同模型同色；与图表主题色系一致）
+const TOPO_PALETTE = ['#1677ff', '#13c2c2', '#722ed1', '#52c41a', '#fa8c16', '#eb2f96', '#2f54eb', '#14c9c9', '#f6bd16', '#86909c']
+const categoryColors = new Map<string, string>()
+function colorOfCategory(category: string): string {
+  let color = categoryColors.get(category)
+  if (!color) {
+    color = TOPO_PALETTE[categoryColors.size % TOPO_PALETTE.length]
+    categoryColors.set(category, color)
+  }
+  return color
+}
+
 class CardNode extends BaseNode {
   static type = 'card-node'
 
   protected drawKeyShape(attributes: CardAttributes, container: Group): DisplayObject | undefined {
-    const { color, isCenter, name, modelCode, abbr, iconUri } = attributes
-    const textX = -CARD_W / 2 + 8 + ICON_BLOCK + 10
+    const { color, isCenter, name, modelName, statusColor: dotColor, abbr, iconUri } = attributes
+    const textX = -CARD_W / 2 + 58
     const key = this.upsert('key', 'rect', {
       x: -CARD_W / 2,
       y: -CARD_H / 2,
       width: CARD_W,
       height: CARD_H,
-      fill: '#ffffff',
-      stroke: isCenter ? '#1677ff' : color,
+      fill: isCenter ? '#f2f7ff' : '#ffffff',
+      stroke: isCenter ? '#1677ff' : '#e5e8ef',
       lineWidth: isCenter ? 2 : 1,
-      radius: 8,
-      shadowColor: isCenter ? 'rgba(22, 119, 255, 0.2)' : 'rgba(0, 0, 0, 0.06)',
-      shadowBlur: isCenter ? 10 : 3,
+      radius: 10,
+      shadowColor: isCenter ? 'rgba(22, 119, 255, 0.18)' : 'rgba(15, 23, 42, 0.08)',
+      shadowBlur: isCenter ? 16 : 6,
+      shadowOffsetY: 2,
     }, container)
-    // 左侧模型图标块：有品牌图标画 SVG，否则缩写字母兜底
-    const blockFill = isCenter ? 'rgba(22, 119, 255, 0.08)' : 'rgba(0, 0, 0, 0.03)'
+    // 左侧类型色条：与侧栏 / 图例的模型色一致
+    this.upsert('accent', 'rect', {
+      x: -CARD_W / 2 + 1,
+      y: -CARD_H / 2 + 10,
+      width: 3,
+      height: CARD_H - 20,
+      fill: isCenter ? '#1677ff' : color,
+      radius: 2,
+    }, container)
+    // 图标块：有品牌图标画 SVG，否则缩写字母兜底
     this.upsert('icon-block', 'rect', {
-      x: -CARD_W / 2 + 8,
+      x: -CARD_W / 2 + 14,
       y: -ICON_BLOCK / 2,
       width: ICON_BLOCK,
       height: ICON_BLOCK,
-      fill: iconUri ? blockFill : (isCenter ? 'rgba(22, 119, 255, 0.12)' : hexToRgba(color, 0.14)),
-      radius: 6,
+      fill: hexToRgba(color, isCenter ? 0.16 : 0.1),
+      radius: 8,
     }, container)
     if (iconUri) {
       this.upsert('icon-img', 'image', {
-        x: -CARD_W / 2 + 8 + (ICON_BLOCK - 22) / 2,
+        x: -CARD_W / 2 + 14 + (ICON_BLOCK - 22) / 2,
         y: -11,
         width: 22,
         height: 22,
@@ -234,7 +305,7 @@ class CardNode extends BaseNode {
     } else {
       this.upsert('icon-abbr', 'text', {
         text: abbr,
-        x: -CARD_W / 2 + 8 + ICON_BLOCK / 2,
+        x: -CARD_W / 2 + 14 + ICON_BLOCK / 2,
         y: 0,
         fontSize: 13,
         fontWeight: 700,
@@ -243,25 +314,38 @@ class CardNode extends BaseNode {
         textBaseline: 'middle',
       }, container)
     }
-    // 右侧两行：名称（粗）+ 模型类型（灰）
+    // 名称（粗）+ 模型名称（灰）
     this.upsert('name-text', 'text', {
-      text: truncName(name, 12),
+      text: truncName(name, 11),
       x: textX,
-      y: -7,
-      fontSize: 12,
-      fontWeight: isCenter ? 700 : 600,
-      fill: isCenter ? '#1677ff' : '#1d2129',
+      y: -8,
+      fontSize: 13,
+      fontWeight: 600,
+      fill: isCenter ? '#0958d9' : '#1d2129',
       textAlign: 'start',
       textBaseline: 'middle',
     }, container)
     this.upsert('type-text', 'text', {
-      text: modelCode || '资源',
+      text: truncName(modelName || '资源', 13),
       x: textX,
       y: 11,
-      fontSize: 10,
+      fontSize: 11,
       fill: '#86909c',
       textAlign: 'start',
       textBaseline: 'middle',
+    }, container)
+    // 右上角状态圆点（白圈衬底 + 状态色）
+    this.upsert('status-ring', 'circle', {
+      cx: CARD_W / 2 - 14,
+      cy: -CARD_H / 2 + 15,
+      r: 5,
+      fill: '#ffffff',
+    }, container)
+    this.upsert('status-dot', 'circle', {
+      cx: CARD_W / 2 - 14,
+      cy: -CARD_H / 2 + 15,
+      r: 3.2,
+      fill: dotColor,
     }, container)
     return key
   }
@@ -278,13 +362,7 @@ let graphInstance: Graph | null = null
 const topoLoading = ref(false)
 const topoData = ref<ITopologyData | null>(null)
 const depth = ref(2)
-
-// 模型分类色板（按首次出现顺序取色，同模型同色）
-const MODEL_PALETTE = ['#5b8ff9', '#5ad8a6', '#5d7092', '#f6bd16', '#e8684a', '#6dc8ec', '#9270ca', '#ff9d4d', '#269a99', '#ff99c3']
-
-function truncName(name: string, max = 12): string {
-  return name.length > max ? `${name.slice(0, max)}…` : name
-}
+const hasTopoNodes = computed(() => (topoData.value?.nodes?.length ?? 0) > 0)
 
 function modelCategory(n: ITopologyNode): string {
   return n.model_name || n.model_code || '未知模型'
@@ -294,18 +372,17 @@ function edgeLabel(e: ITopologyEdge): string {
   return e.description || (e.kind ? e.kind : e.relation_type === 'belongs_to' ? '从属' : '关联')
 }
 
-// 拓扑数据 → G6 图数据；取色在映射时按序固化进节点数据，保证图例取色一致
+const EDGE_META = {
+  belongs_to: { stroke: '#8aaef5', label: '从属' },
+  relates_to: { stroke: '#7fcfa8', label: '关联' },
+} as const
+
+// 拓扑数据 → G6 图数据；取色走全局 colorOfCategory，保证节点 / 侧栏同模型同色
 function toGraphData(topo: ITopologyData): GraphData {
-  const colorMap = new Map<string, string>()
-  const colorOf = (category: string): string => {
-    let color = colorMap.get(category)
-    if (!color) { color = MODEL_PALETTE[colorMap.size % MODEL_PALETTE.length]; colorMap.set(category, color) }
-    return color
-  }
   return {
     nodes: topo.nodes.map((n) => ({
       id: String(n.id),
-      data: { info: n, category: modelCategory(n), color: colorOf(modelCategory(n)) },
+      data: { info: n, category: modelCategory(n), color: colorOfCategory(modelCategory(n)) },
     })),
     edges: topo.edges.map((e) => {
       // 层次布局方向归一：belongs_to 反转为父→子（宿主在左、被托管在右）；relates_to 入向反转为中心→对端
@@ -354,27 +431,43 @@ const centerRelationGroups = computed(() => {
     grouped.set(label, list)
   }
   return [...grouped.entries()]
-    .map(([label, items]) => ({ label, items: items.sort((a, b) => b.count - a.count) }))
+    .map(([label, items]) => ({
+      label,
+      items: items
+        .sort((a, b) => b.count - a.count)
+        .map((it) => ({ ...it, color: colorOfCategory(it.modelName) })),
+    }))
     .sort((a, b) => a.label.localeCompare(b.label))
 })
 
+function escapeHtmlText(raw: string): string {
+  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function tooltipRow(label: string, value: string): string {
+  return '<div style="display:flex;gap:12px;margin-top:4px;font-size:12px;line-height:18px">' +
+    `<span style="color:#86909c;flex-shrink:0">${label}</span>` +
+    `<span style="color:#1d2129">${value}</span></div>`
+}
+
 function nodeTooltip(n: ITopologyNode): string {
   return [
-    `<b>${n.name}</b>`,
-    `模型：${n.model_name || n.model_code || '-'}`,
-    `状态：${n.status}`,
-    `厂商：${n.provider || '-'}　地域：${n.region || '-'}`,
-  ].join('<br/>')
+    `<div style="font-size:13px;font-weight:600;color:#1d2129;line-height:20px">${escapeHtmlText(n.name)}</div>`,
+    tooltipRow('模型', escapeHtmlText(n.model_name || n.model_code || '-')),
+    tooltipRow('状态', escapeHtmlText(statusLabel(n.status))),
+    tooltipRow('厂商', escapeHtmlText(n.provider || '-')),
+    tooltipRow('地域', escapeHtmlText(n.region || '-')),
+  ].join('')
 }
 
 function edgeTooltip(e: ITopologyEdge): string {
-  return `${e.relation_type === 'belongs_to' ? '从属' : '关联'}${e.kind ? `（${e.kind}）` : ''}：${e.description || '-'}`
+  const typeText = e.relation_type === 'belongs_to' ? '从属关系' : '关联关系'
+  return `<div style="font-size:13px;font-weight:600;color:#1d2129;line-height:20px">${typeText}</div>` +
+    tooltipRow('说明', escapeHtmlText(e.description || e.kind || '-'))
 }
 
-function renderGraph() {
-  if (!graphRef.value || !topoData.value) return
-  // 分类数 > 1 才挂图例（与旧 ECharts 行为一致）
-  const categories = [...new Set(topoData.value.nodes.map(modelCategory))]
+async function renderGraph() {
+  if (!graphRef.value || !topoData.value || !topoData.value.nodes.length) return
   const plugins: PluginOptions = [{
     type: 'tooltip',
     key: 'topo-tooltip',
@@ -385,16 +478,12 @@ function renderGraph() {
       return event.targetType === 'node' ? nodeTooltip(info as ITopologyNode) : edgeTooltip(info as ITopologyEdge)
     },
   }]
-  if (categories.length > 1) {
-    plugins.push({ type: 'legend', key: 'topo-legend', nodeField: 'category', position: 'top', trigger: 'hover' })
-  }
 
   if (!graphInstance) {
     graphInstance = new Graph({
       container: graphRef.value,
       autoResize: true,
-      autoFit: 'view',
-      padding: 24,
+      padding: 32,
       data: toGraphData(topoData.value),
       node: {
         type: 'card-node',
@@ -406,7 +495,8 @@ function renderGraph() {
             color,
             isCenter: info.is_center,
             name: info.name,
-            modelCode: info.model_code,
+            modelName: modelCategory(info),
+            statusColor: statusDotColor(info.status),
             abbr: modelAbbr(info.model_code),
             iconUri: iconUriFor(info),
             // 内置 icon/label/badge 全部关闭，视觉由 card-node 自绘
@@ -421,21 +511,27 @@ function renderGraph() {
         },
       },
       edge: {
+        type: 'cubic-horizontal',
         style: (d: EdgeData) => {
           const { info, label } = d.data as { info: ITopologyEdge; label: string }
+          const meta = EDGE_META[info.relation_type]
           return {
-            stroke: info.relation_type === 'belongs_to' ? '#1677ff' : '#52c41a',
+            stroke: meta.stroke,
             lineWidth: 1.4,
+            endArrow: true,
+            endArrowSize: 7,
+            endArrowFill: meta.stroke,
             labelText: label,
             labelFontSize: 10,
             labelFill: '#86909c',
             labelBackground: true,
-            labelBackgroundFill: 'rgba(255, 255, 255, 0.85)',
+            labelBackgroundFill: 'rgba(255, 255, 255, 0.92)',
             labelBackgroundRadius: 4,
+            labelPadding: [2, 6],
           }
         },
         state: {
-          active: { lineWidth: 2.5 },
+          active: { lineWidth: 2.4 },
           dim: { strokeOpacity: 0.2, labelFillOpacity: 0.2 },
         },
       },
@@ -443,9 +539,10 @@ function renderGraph() {
       layout: {
         type: 'antv-dagre',
         rankdir: 'LR',
-        nodesep: 14,
-        ranksep: 64,
-        animation: true,
+        nodesep: 18,
+        ranksep: 88,
+        // 关闭布局动画：避免 render 尚未稳定时 fitView 量到中间态坐标导致整图缩得过小
+        animation: false,
       },
       behaviors: [
         'drag-canvas',
@@ -463,7 +560,13 @@ function renderGraph() {
     graphInstance.setData(toGraphData(topoData.value))
     graphInstance.setPlugins(plugins)
   }
-  graphInstance.render()
+  await graphInstance.render()
+  // 初始视口：优先整图适配；若整图缩得过小，则保底 0.85 倍保证卡片文字可读，超出部分拖拽查看
+  await graphInstance.fitView()
+  if (graphInstance.getZoom() < 0.85) {
+    await graphInstance.zoomTo(0.85)
+    await graphInstance.fitCenter()
+  }
 }
 
 async function fetchTopology() {
@@ -472,7 +575,7 @@ async function fetchTopology() {
     const res = await getResourceTopology(props.resourceId, depth.value)
     topoData.value = res.data
     await nextTick()
-    renderGraph()
+    await renderGraph()
   } catch { /* 拦截器已提示 */ } finally { topoLoading.value = false }
 }
 
@@ -489,9 +592,13 @@ async function expandNode(nodeId: number) {
       nodes: [...cur.nodes, ...res.data.nodes.filter(n => !nodeIds.has(n.id)).map(n => ({ ...n, is_center: false }))],
       edges: [...cur.edges, ...res.data.edges.filter(e => !edgeIds.has(e.id))],
     }
-    renderGraph()
+    await renderGraph()
   } catch { /* ignore */ }
 }
+
+async function zoomIn() { await graphInstance?.zoomBy(1.2) }
+async function zoomOut() { await graphInstance?.zoomBy(1 / 1.2) }
+async function fitGraph() { await graphInstance?.fitView() }
 
 watch(viewMode, (mode) => {
   if (mode === 'graph') nextTick(() => graphInstance?.resize())
@@ -637,6 +744,7 @@ onMounted(() => {
 // 父页路由参数变化（点击关联资源跳转，组件复用）：重置名称缓存并重拉
 watch(() => props.resourceId, () => {
   resourceNameMap.value = {}
+  categoryColors.clear()
   fetchTopology()
   fetchParents()
   fetchChildren()
@@ -656,54 +764,140 @@ onUnmounted(() => {
 
 .view-switch { display: flex; justify-content: space-between; align-items: center; gap: $spacing-sm; flex-wrap: wrap; }
 
-.graph-toolbar { display: flex; align-items: center; gap: $spacing-sm; }
-.toolbar-label { font-size: $font-size-xs; color: $text-secondary; }
-
 .topo-body { display: flex; gap: $spacing-md; align-items: stretch; }
 
 .topo-sidebar {
   width: 220px;
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   background: $bg-card;
   border: 1px solid $border-color-light;
   border-radius: $radius-md;
-  padding: $spacing-sm $spacing-md;
-
-  h5 { margin: 0 0 $spacing-xs; font-size: $font-size-sm; color: $text-primary; }
+  padding: $spacing-md;
 }
 
-.rel-group { margin-bottom: $spacing-xs; }
-.rel-group-label { font-size: $font-size-xs; color: $color-primary; font-weight: 600; margin-bottom: 2px; }
+.side-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: $spacing-sm;
+  padding-bottom: $spacing-sm;
+  border-bottom: 1px solid $border-color-light;
+
+  .side-title { font-size: $font-size-sm; font-weight: 600; color: $text-primary; }
+  .side-count { font-size: $font-size-xs; color: $text-hint; }
+}
+
+.rel-group { margin-bottom: $spacing-sm; }
+.rel-group-label {
+  margin-bottom: 4px;
+  font-size: $font-size-xs;
+  font-weight: 600;
+  color: $text-hint;
+  letter-spacing: 0.4px;
+}
 .rel-group-item {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 3px $spacing-xs; border-radius: $radius-sm;
-  font-size: $font-size-xs; color: $text-secondary;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: $radius-sm;
+  font-size: $font-size-xs;
+  color: $text-body;
+  transition: background $transition-fast;
+
   &:hover { background: rgba(22, 119, 255, 0.05); }
 }
-.rel-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.rel-model { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rel-count {
-  color: $color-primary; font-weight: 600;
-  background: rgba(22, 119, 255, 0.08); border-radius: 8px; padding: 0 6px;
+  flex-shrink: 0;
+  min-width: 20px;
+  padding: 0 6px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: $color-primary;
+  background: rgba(22, 119, 255, 0.08);
+  border-radius: 8px;
 }
-.rel-empty { font-size: $font-size-xs; color: $text-disabled; }
+
+.side-empty {
+  padding: $spacing-md 0;
+
+  p { margin: 0 0 4px; font-size: $font-size-xs; color: $text-body; }
+  span { font-size: $font-size-xs; color: $text-hint; line-height: 1.5; }
+}
+
+.edge-legend {
+  margin-top: auto;
+  padding-top: $spacing-sm;
+  border-top: 1px dashed $border-color-light;
+}
+.edge-legend-title { margin-bottom: 6px; font-size: $font-size-xs; font-weight: 600; color: $text-hint; }
+.edge-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: $font-size-xs;
+  color: $text-body;
+
+  & + .edge-legend-item { margin-top: 4px; }
+}
+.edge-swatch {
+  display: inline-block;
+  width: 20px;
+  border-top: 2px solid;
+  flex-shrink: 0;
+
+  &.belongs { border-color: #8aaef5; }
+  &.relates { border-color: #7fcfa8; }
+}
 
 .topo-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: $spacing-xs;
+  gap: $spacing-sm;
 }
+
+.graph-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: $spacing-sm;
+  flex-wrap: wrap;
+}
+.toolbar-left { display: flex; align-items: center; gap: $spacing-sm; }
+.toolbar-label { font-size: $font-size-xs; color: $text-hint; }
+
+.canvas-shell { position: relative; }
 
 .topo-chart {
   width: 100%;
-  height: 520px;
-  background: $bg-card;
+  height: 560px;
+  background-color: #fbfcff;
+  background-image: radial-gradient(#e2e8f6 1px, transparent 1px);
+  background-size: 20px 20px;
+  border: 1px solid $border-color-light;
+  border-radius: $radius-md;
+  overflow: hidden;
+}
+
+.canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fbfcff;
   border: 1px solid $border-color-light;
   border-radius: $radius-md;
 }
 
-.graph-tip { margin: $spacing-xs 0 0; font-size: $font-size-xs; color: $text-secondary; }
+.graph-tip { margin: 0; font-size: $font-size-xs; color: $text-hint; line-height: 1.6; }
 
 .relation-section { display: flex; flex-direction: column; gap: $spacing-sm; }
 .section-header { display: flex; justify-content: space-between; align-items: center; h4 { margin: 0; font-size: $font-size-base; color: $text-primary; } }

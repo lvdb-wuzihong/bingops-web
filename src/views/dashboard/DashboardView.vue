@@ -37,10 +37,12 @@
     <!-- 图表区域 -->
     <div class="chart-row">
       <a-card title="工单每日趋势（创建 / 解决）" class="chart-card chart-card-wide">
-        <div ref="trendChartRef" class="chart-container"></div>
+        <div ref="trendChartRef" v-show="hasTrend" class="chart-container"></div>
+        <a-empty v-if="!hasTrend" class="chart-empty" description="暂无工单趋势数据" />
       </a-card>
       <a-card title="资产模型分布 TOP8" class="chart-card">
-        <div ref="typeChartRef" class="chart-container"></div>
+        <div ref="typeChartRef" v-show="hasModelDist" class="chart-container"></div>
+        <a-empty v-if="!hasModelDist" class="chart-empty" description="暂无模型统计数据" />
       </a-card>
     </div>
 
@@ -70,12 +72,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, markRaw } from 'vue'
+import { ref, computed, onMounted, nextTick, markRaw } from 'vue'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
-import { LineChart, PieChart } from 'echarts/charts'
+import { BarChart, LineChart } from 'echarts/charts'
 import { TooltipComponent, LegendComponent, GridComponent } from 'echarts/components'
-import * as echarts from 'echarts/core'
 import {
   IconDesktop,
   IconFile,
@@ -90,8 +91,12 @@ import { getChangeLogs } from '../../api/changeLog'
 import type { IChangeLog } from '../../api/changeLog'
 import { getTicketStats, getTickets, getFreezes } from '../../api/ticket'
 import type { ITicketStats, ITicket } from '../../api/ticket'
+import { useECharts } from '../../composables/useECharts'
+import {
+  CHART_INK, axisTooltip, chartLegend, categoryAxis, valueAxis, areaGradient,
+} from '../../utils/chart'
 
-use([CanvasRenderer, LineChart, PieChart, TooltipComponent, LegendComponent, GridComponent])
+use([CanvasRenderer, LineChart, BarChart, TooltipComponent, LegendComponent, GridComponent])
 
 const STATUS_META: Record<string, { text: string; color: string }> = {
   pending_approval: { text: '待审批', color: 'gold' },
@@ -113,6 +118,8 @@ const recentTickets = ref<ITicket[]>([])
 const modelNameMap = ref<Record<string, string>>({})
 
 const totals = computed(() => ticketStats.value?.totals ?? {})
+const hasTrend = computed(() => (ticketStats.value?.trend?.length ?? 0) > 0)
+const hasModelDist = computed(() => Object.keys(cmdbStats.value?.by_model ?? {}).length > 0)
 
 const statItems = computed(() => [
   {
@@ -228,80 +235,78 @@ async function fetchAll() {
     models.value.data.forEach(x => { m[String(x.id)] = x.name })
     modelNameMap.value = m
   }
+  await nextTick()
   renderTrendChart()
   renderTypeChart()
 }
 
 // ========== 图表 ==========
-let trendChart: echarts.ECharts | null = null
-let typeChart: echarts.ECharts | null = null
+const trendChart = useECharts(trendChartRef)
+const typeChart = useECharts(typeChartRef)
 
 function renderTrendChart() {
-  if (!trendChartRef.value) return
-  trendChart ??= echarts.init(trendChartRef.value)
   const trend = ticketStats.value?.trend ?? []
+  if (!trend.length) return
   trendChart.setOption({
-    tooltip: { trigger: 'axis', backgroundColor: '#ffffff', borderColor: '#d6e4ff', textStyle: { color: '#1d39c4' } },
-    legend: { data: ['创建', '解决'], bottom: 0, textStyle: { color: '#597ef7' } },
-    grid: { left: 40, right: 20, top: 20, bottom: 40 },
-    xAxis: { type: 'category', data: trend.map(x => x.date), axisLine: { lineStyle: { color: '#d6e4ff' } }, axisLabel: { color: '#597ef7' } },
-    yAxis: { type: 'value', minInterval: 1, axisLine: { show: false }, splitLine: { lineStyle: { color: '#e6f0ff' } }, axisLabel: { color: '#597ef7' } },
+    tooltip: axisTooltip(),
+    legend: chartLegend({ top: 0, right: 0, data: ['创建', '解决'] }),
+    grid: { left: 8, right: 16, top: 36, bottom: 4, containLabel: true },
+    xAxis: categoryAxis(trend.map(x => x.date), {
+      axisLabel: {
+        color: CHART_INK.muted, fontSize: 11, margin: 12, hideOverlap: true,
+        formatter: (value: string) => (value.length >= 10 ? value.slice(5) : value),
+      },
+    }),
+    yAxis: valueAxis(),
     series: [
       {
-        name: '创建', type: 'line', smooth: true, data: trend.map(x => x.created),
-        lineStyle: { color: '#1677ff', width: 2 }, itemStyle: { color: '#1677ff' },
-        areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: 'rgba(22,119,255,0.2)' }, { offset: 1, color: 'rgba(22,119,255,0)' }]) },
+        name: '创建', type: 'line', smooth: 0.35, data: trend.map(x => x.created),
+        symbol: 'circle', symbolSize: 6, showSymbol: false,
+        lineStyle: { color: '#1677ff', width: 2.5 }, itemStyle: { color: '#1677ff' },
+        areaStyle: { color: areaGradient('#1677ff', 0.18) },
+        emphasis: { focus: 'series' },
       },
       {
-        name: '解决', type: 'line', smooth: true, data: trend.map(x => x.resolved),
-        lineStyle: { color: '#52c41a', width: 2 }, itemStyle: { color: '#52c41a' },
-        areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: 'rgba(82,196,26,0.15)' }, { offset: 1, color: 'rgba(82,196,26,0)' }]) },
+        name: '解决', type: 'line', smooth: 0.35, data: trend.map(x => x.resolved),
+        symbol: 'circle', symbolSize: 6, showSymbol: false,
+        lineStyle: { color: '#52c41a', width: 2.5 }, itemStyle: { color: '#52c41a' },
+        areaStyle: { color: areaGradient('#52c41a', 0.16) },
+        emphasis: { focus: 'series' },
       },
     ],
   })
 }
 
-const MODEL_COLORS = ['#1677ff', '#2f54eb', '#4096ff', '#52c41a', '#faad14', '#fa8c16', '#722ed1', '#13c2c2']
-
+// 资产模型 TOP8：横向条形排名比环形图更易读（模型名长、扇区位次难辨）
 function renderTypeChart() {
-  if (!typeChartRef.value) return
-  typeChart ??= echarts.init(typeChartRef.value)
   const byModel = cmdbStats.value?.by_model ?? {}
-  const top = Object.entries(byModel)
+  const rows = Object.entries(byModel)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8)
-    .map(([id, count], idx) => ({
-      name: modelNameMap.value[id] || `#${id}`,
-      value: count,
-      itemStyle: { color: MODEL_COLORS[idx % MODEL_COLORS.length] },
-    }))
+    .reverse()
+    .map(([id, count]) => ({ name: modelNameMap.value[id] || `#${id}`, value: count }))
+  if (!rows.length) return
   typeChart.setOption({
-    tooltip: { trigger: 'item', backgroundColor: '#ffffff', borderColor: '#d6e4ff', textStyle: { color: '#1d39c4' } },
-    series: [
-      {
-        type: 'pie', radius: ['45%', '70%'], center: ['50%', '50%'], avoidLabelOverlap: false,
-        itemStyle: { borderRadius: 6, borderColor: '#ffffff', borderWidth: 2 },
-        label: { color: '#597ef7', fontSize: 12 },
-        data: top,
-      },
-    ],
+    tooltip: axisTooltip({ axisPointer: { type: 'shadow' } }),
+    grid: { left: 8, right: 36, top: 8, bottom: 4, containLabel: true },
+    xAxis: valueAxis(),
+    yAxis: categoryAxis(rows.map(r => r.name), {
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: CHART_INK.text, fontSize: 11, margin: 10, hideOverlap: true },
+    }),
+    series: [{
+      type: 'bar',
+      data: rows.map(r => r.value),
+      barWidth: 12,
+      itemStyle: { color: '#1677ff', borderRadius: [0, 4, 4, 0] },
+      label: { show: true, position: 'right', color: CHART_INK.muted, fontSize: 11 },
+    }],
   })
-}
-
-function handleResize() {
-  trendChart?.resize()
-  typeChart?.resize()
 }
 
 onMounted(() => {
-  window.addEventListener('resize', handleResize)
   fetchAll()
-})
-
-onUnmounted(() => {
-  window.removeEventListener('resize', handleResize)
-  trendChart?.dispose()
-  typeChart?.dispose()
 })
 </script>
 
@@ -428,6 +433,10 @@ onUnmounted(() => {
 
 .chart-container {
   height: 280px;
+}
+
+.chart-empty {
+  padding: 96px 0;
 }
 
 .activity-row {

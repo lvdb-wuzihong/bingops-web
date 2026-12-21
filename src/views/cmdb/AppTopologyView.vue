@@ -11,7 +11,17 @@
           <a-select v-model="envFilter" size="small" placeholder="全部环境" allow-clear style="width: 120px">
             <a-option v-for="e in envOptions" :key="e" :value="e">{{ e }}</a-option>
           </a-select>
-          <a-button size="small" @click="fitView">适配视图</a-button>
+          <a-space size="mini">
+            <a-tooltip content="缩小">
+              <a-button size="small" @click="zoomOut"><template #icon><icon-zoom-out /></template></a-button>
+            </a-tooltip>
+            <a-tooltip content="放大">
+              <a-button size="small" @click="zoomIn"><template #icon><icon-zoom-in /></template></a-button>
+            </a-tooltip>
+            <a-button size="small" @click="fitView">
+              <template #icon><icon-fullscreen /></template>适配视图
+            </a-button>
+          </a-space>
         </a-space>
         <a-space size="small" wrap>
           <template v-if="topo">
@@ -37,7 +47,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { IconLeft } from '@arco-design/web-vue/es/icon'
+import { IconLeft, IconFullscreen, IconZoomIn, IconZoomOut } from '@arco-design/web-vue/es/icon'
 import { BaseNode, ExtensionCategory, Graph, register } from '@antv/g6'
 import type { DisplayObject, Group } from '@antv/g'
 import type { BaseNodeStyleProps, EdgeData, ElementDatum, IElementEvent, NodeData } from '@antv/g6'
@@ -46,13 +56,14 @@ import type { AppTopologyRelation, IAppTopologyData, IAppTopologyEdge, IAppTopol
 import { iconUriFor } from '../../assets/brand-icons'
 import { MODEL_LAYER_MAP } from '../../types/model'
 import { getTagDefinitions } from '../../api/tag'
+import { escapeHtml } from '../../utils/chart'
 
 const route = useRoute()
 const router = useRouter()
 
-// ── BlueKing 式卡片节点（应用拓扑版：类型图标块 + 名称/副行两行） ──
-const CARD_W = 200
-const CARD_H = 48
+// ── BlueKing 式卡片节点（应用拓扑版：左侧类型色条 + 图标块 + 两行文字） ──
+const CARD_W = 216
+const CARD_H = 52
 const ICON_BLOCK = 32
 
 type AppCardAttributes = Required<BaseNodeStyleProps> & {
@@ -77,13 +88,23 @@ class AppCardNode extends BaseNode {
       y: -CARD_H / 2,
       width: CARD_W,
       height: CARD_H,
-      fill: '#ffffff',
-      stroke: isCenter ? '#1677ff' : shared ? '#f77234' : color,
-      lineWidth: isCenter ? 2 : 1.2,
+      fill: isCenter ? '#f2f7ff' : '#ffffff',
+      stroke: isCenter ? '#1677ff' : shared ? '#f77234' : '#e5e8ef',
+      lineWidth: isCenter ? 2 : 1,
       lineDash: shared ? [5, 3] : undefined,
-      radius: 8,
-      shadowColor: isCenter ? 'rgba(22, 119, 255, 0.2)' : 'rgba(0, 0, 0, 0.06)',
-      shadowBlur: isCenter ? 10 : 3,
+      radius: 10,
+      shadowColor: isCenter ? 'rgba(22, 119, 255, 0.18)' : 'rgba(15, 23, 42, 0.08)',
+      shadowBlur: isCenter ? 16 : 6,
+      shadowOffsetY: 2,
+    }, container)
+    // 左侧类型色条
+    this.upsert('accent', 'rect', {
+      x: -CARD_W / 2 + 1,
+      y: -CARD_H / 2 + 10,
+      width: 3,
+      height: CARD_H - 20,
+      fill: isCenter ? '#1677ff' : shared ? '#f77234' : color,
+      radius: 2,
     }, container)
     // 左侧类型图标块：品牌 SVG（资源）或类型首字（应用/外部）
     this.upsert('icon-block', 'rect', {
@@ -116,20 +137,20 @@ class AppCardNode extends BaseNode {
     }
     // 右侧两行：名称（粗）+ 副行（编码/分层，灰色）
     this.upsert('name-text', 'text', {
-      text: name.length > 12 ? `${name.slice(0, 12)}…` : name,
+      text: name.length > 11 ? `${name.slice(0, 11)}…` : name,
       x: textX,
-      y: -7,
-      fontSize: 12,
+      y: -8,
+      fontSize: 13,
       fontWeight: isCenter ? 700 : 600,
-      fill: isCenter ? '#1677ff' : '#1d2129',
+      fill: isCenter ? '#0958d9' : '#1d2129',
       textAlign: 'start',
       textBaseline: 'middle',
     }, container)
     this.upsert('sub-text', 'text', {
-      text: subText.length > 16 ? `${subText.slice(0, 16)}…` : subText,
+      text: subText.length > 14 ? `${subText.slice(0, 14)}…` : subText,
       x: textX,
       y: 11,
-      fontSize: 10,
+      fontSize: 11,
       fill: shared ? '#f77234' : '#86909c',
       textAlign: 'start',
       textBaseline: 'middle',
@@ -157,11 +178,11 @@ function relCount(r: AppTopologyRelation): number {
 }
 
 const EDGE_META: Record<AppTopologyRelation, { stroke: string; dashed: boolean; label: string }> = {
-  depends_on: { stroke: '#1677ff', dashed: false, label: '依赖' },
-  depended_by: { stroke: '#52c41a', dashed: false, label: '被依赖' },
-  external_dependency: { stroke: '#f6bd16', dashed: false, label: '外部依赖' },
-  hosts_resource: { stroke: '#a9aeb8', dashed: false, label: '承载' },
-  shared_resource: { stroke: '#f77234', dashed: true, label: '共享' },
+  depends_on: { stroke: '#8aaef5', dashed: false, label: '依赖' },
+  depended_by: { stroke: '#7fcfa8', dashed: false, label: '被依赖' },
+  external_dependency: { stroke: '#f2c46d', dashed: false, label: '外部依赖' },
+  hosts_resource: { stroke: '#c9cdd4', dashed: false, label: '承载' },
+  shared_resource: { stroke: '#f7a76c', dashed: true, label: '共享' },
 }
 
 function nodeSubText(n: IAppTopologyNode): string {
@@ -225,24 +246,29 @@ function toGraphData(topoData: IAppTopologyData) {
 }
 
 function nodeTooltip(n: IAppTopologyNode): string {
-  const lines = [`<b>${n.name}</b>`]
+  const row = (label: string, value: string) =>
+    '<div style="display:flex;gap:12px;margin-top:4px;font-size:12px;line-height:18px">' +
+    `<span style="color:#86909c;flex-shrink:0">${label}</span>` +
+    `<span style="color:#1d2129">${escapeHtml(value)}</span></div>`
+  const head = `<div style="font-size:13px;font-weight:600;color:#1d2129;line-height:20px">${escapeHtml(n.name)}</div>`
   if (n.type === 'app') {
-    lines.push(`编码：${n.app_code || '-'}`, `负责人：${n.owner || '-'}`)
-  } else if (n.type === 'external') {
-    lines.push(`外部依赖${n.url ? `　${n.url}` : ''}`)
-  } else {
-    lines.push(
-      `模型：${n.model_code || '-'}`,
-      `分层：${n.layer ? (MODEL_LAYER_MAP[n.layer]?.text || n.layer) : '-'}`,
-      `厂商：${n.provider || '-'}　环境：${n.env || '跨环境'}`,
-    )
-    if (n.shared) lines.push('<span style="color:#f77234">⚠ 该资源被多个应用共享</span>')
+    return head + row('编码', n.app_code || '-') + row('负责人', n.owner || '-')
   }
-  return lines.join('<br/>')
+  if (n.type === 'external') {
+    return head + row('类型', '外部依赖') + (n.url ? row('地址', n.url) : '')
+  }
+  let html = head +
+    row('模型', n.model_code || '-') +
+    row('分层', n.layer ? (MODEL_LAYER_MAP[n.layer]?.text || n.layer) : '-') +
+    row('厂商', n.provider || '-') +
+    row('环境', n.env || '跨环境')
+  if (n.shared) html += '<div style="margin-top:4px;font-size:12px;color:#f77234">该资源被多个应用共享</div>'
+  return html
 }
 
 function edgeTooltip(e: IAppTopologyEdge): string {
-  return `${EDGE_META[e.relation].label}${e.note ? `：${e.note}` : ''}`
+  return `<div style="font-size:13px;font-weight:600;color:#1d2129;line-height:20px">${EDGE_META[e.relation].label}</div>` +
+    (e.note ? `<div style="margin-top:4px;font-size:12px;color:#4e5969">${escapeHtml(e.note)}</div>` : '')
 }
 
 function renderGraph() {
@@ -283,19 +309,24 @@ function renderGraph() {
       },
     },
     edge: {
+      type: 'cubic-vertical',
       style: (d: EdgeData) => {
         const { info } = d.data as { info: IAppTopologyEdge }
         const meta = EDGE_META[info.relation]
         return {
           stroke: meta.stroke,
-          lineWidth: 1.4,
+          lineWidth: 1.5,
           lineDash: meta.dashed ? [5, 4] : undefined,
+          endArrow: true,
+          endArrowSize: 7,
+          endArrowFill: meta.stroke,
           labelText: meta.label,
           labelFontSize: 10,
           labelFill: '#86909c',
           labelBackground: true,
-          labelBackgroundFill: 'rgba(255, 255, 255, 0.85)',
+          labelBackgroundFill: 'rgba(255, 255, 255, 0.92)',
           labelBackgroundRadius: 4,
+          labelPadding: [2, 6],
         }
       },
       state: {
@@ -337,6 +368,14 @@ function renderGraph() {
 
 function fitView() {
   graph?.fitView()
+}
+
+async function zoomIn() {
+  await graph?.zoomBy(1.2)
+}
+
+async function zoomOut() {
+  await graph?.zoomBy(1 / 1.2)
 }
 
 const appId = computed(() => Number(route.params.id))
@@ -388,9 +427,12 @@ onMounted(fetchAll)
   // 全内容区高度自适应（页面形态优于抽屉的核心收益）
   height: calc(100vh - 300px);
   min-height: 560px;
-  background: $bg-card;
+  background-color: #fbfcff;
+  background-image: radial-gradient(#e2e8f6 1px, transparent 1px);
+  background-size: 20px 20px;
   border: 1px solid $border-color-light;
   border-radius: $radius-md;
+  overflow: hidden;
 }
-.topo-tip { margin: $spacing-xs 0 0; font-size: $font-size-xs; color: $text-secondary; }
+.topo-tip { margin: $spacing-xs 0 0; font-size: $font-size-xs; color: $text-hint; }
 </style>

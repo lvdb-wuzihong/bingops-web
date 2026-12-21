@@ -55,7 +55,8 @@
       <div class="chart-row">
         <div class="chart-card">
           <h5 class="chart-title">每日流水趋势（条数 / 命中次数）</h5>
-          <div ref="trendChartRef" class="chart-box"></div>
+          <div ref="trendChartRef" v-show="hasTrend" class="chart-box"></div>
+          <a-empty v-if="!hasTrend" class="chart-empty" description="暂无流水趋势数据" />
         </div>
       </div>
 
@@ -118,17 +119,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, nextTick } from 'vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { BarChart, LineChart } from 'echarts/charts'
 import { TooltipComponent, LegendComponent, GridComponent } from 'echarts/components'
-import * as echarts from 'echarts/core'
 import * as alertApi from '../../api/alert'
 // 级别文案集中到 api 层（与规则页共用夜莺分级口径），别名保留模板里的旧名
 import { SEVERITY_MAP as severityMap, VERDICT_MAP } from '../../api/alert'
 import type { IAlertEvent, IAlertStatsSummary } from '../../api/alert'
+import { useECharts } from '../../composables/useECharts'
+import { CHART_INK, axisTooltip, chartLegend, categoryAxis, valueAxis } from '../../utils/chart'
 
 use([CanvasRenderer, BarChart, LineChart, TooltipComponent, LegendComponent, GridComponent])
 
@@ -137,6 +139,7 @@ const events = ref<IAlertEvent[]>([])
 // rule_code 维度统计：KPI 与「流水条数排名」共用一份数据
 const byRule = ref<IAlertStatsSummary | null>(null)
 const byDay = ref<IAlertStatsSummary | null>(null)
+const hasTrend = computed(() => (byDay.value?.groups?.length ?? 0) > 0)
 const filters = reactive({ status: undefined as string | undefined, source: undefined as string | undefined, rule_code: '' })
 const dateRange = ref<[string, string] | undefined>()
 const pagination = reactive({ current: 1, pageSize: 20, total: 0, showTotal: true, showPageSize: true })
@@ -206,6 +209,7 @@ async function fetchAll() {
   const [rule, day] = await Promise.all([fetchSummary('rule_code'), fetchSummary('day')])
   byRule.value = rule
   byDay.value = day
+  await nextTick()
   renderTrendChart(day)
 }
 
@@ -243,39 +247,37 @@ function detailsText(record: IAlertEvent): string {
 // ---------- ECharts ----------
 
 const trendChartRef = ref<HTMLElement>()
-let trendChart: echarts.ECharts | null = null
+const trendChart = useECharts(trendChartRef)
 
 function renderTrendChart(day: IAlertStatsSummary | null) {
-  if (!trendChartRef.value) return
-  trendChart ??= echarts.init(trendChartRef.value)
   const groups = [...(day?.groups ?? [])].sort((a, b) => a.key.localeCompare(b.key))
+  if (!groups.length) return
   trendChart.setOption({
-    tooltip: { trigger: 'axis', backgroundColor: '#ffffff', borderColor: '#d6e4ff', textStyle: { color: '#1d39c4' } },
-    legend: { data: ['流水条数', '命中次数'], bottom: 0, textStyle: { color: '#597ef7' } },
-    grid: { left: 48, right: 56, top: 20, bottom: 46 },
-    xAxis: { type: 'category', data: groups.map(g => g.key), axisLabel: { color: '#4e5969' } },
+    tooltip: axisTooltip(),
+    legend: chartLegend({ bottom: 0, data: ['流水条数', '命中次数'] }),
+    grid: { left: 8, right: 16, top: 32, bottom: 36, containLabel: true },
+    xAxis: categoryAxis(groups.map(g => g.key)),
     yAxis: [
-      { type: 'value', minInterval: 1, name: '条数', axisLabel: { color: '#4e5969' }, splitLine: { show: true } },
-      { type: 'value', name: '命中', axisLabel: { color: '#4e5969' }, splitLine: { show: false } },
+      valueAxis({ name: '条数', nameTextStyle: { color: CHART_INK.muted, fontSize: 11 } }),
+      valueAxis({ name: '命中', splitLine: { show: false }, nameTextStyle: { color: CHART_INK.muted, fontSize: 11 } }),
     ],
     series: [
-      { name: '流水条数', type: 'bar', data: groups.map(g => g.recorded_count), itemStyle: { color: '#165dff' } },
-      { name: '命中次数', type: 'line', yAxisIndex: 1, smooth: true, data: groups.map(g => g.recorded_error_total), itemStyle: { color: '#ff7d00' }, lineStyle: { color: '#ff7d00' } },
+      {
+        name: '流水条数', type: 'bar', barMaxWidth: 22, data: groups.map(g => g.recorded_count),
+        itemStyle: { color: '#1677ff', borderRadius: [3, 3, 0, 0] },
+      },
+      {
+        name: '命中次数', type: 'line', yAxisIndex: 1, smooth: 0.35,
+        data: groups.map(g => g.recorded_error_total),
+        symbol: 'circle', symbolSize: 6, showSymbol: false,
+        itemStyle: { color: '#fa8c16' }, lineStyle: { color: '#fa8c16', width: 2.5 },
+      },
     ],
   })
 }
 
-function handleResize() {
-  trendChart?.resize()
-}
-
 onMounted(() => {
   fetchAll()
-  window.addEventListener('resize', handleResize)
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', handleResize)
-  trendChart?.dispose()
 })
 </script>
 
@@ -292,8 +294,8 @@ onBeforeUnmount(() => {
   padding: $spacing-sm $spacing-md;
   display: flex; flex-direction: column; gap: 4px;
 }
-.kpi-label { font-size: $font-size-xs; color: $text-secondary; }
-.kpi-value { font-size: 24px; font-weight: 600; color: $text-primary; }
+.kpi-label { font-size: $font-size-xs; color: $text-hint; }
+.kpi-value { font-size: 24px; font-weight: 600; color: $text-body; }
 .kpi-danger { color: $color-danger; }
 
 .chart-row { margin-bottom: $spacing-md; }
@@ -301,11 +303,12 @@ onBeforeUnmount(() => {
   background: $bg-card; border: 1px solid $border-color-light; border-radius: $radius-md;
   padding: $spacing-sm $spacing-md;
 }
-.chart-title { margin: 0 0 $spacing-xs; font-size: $font-size-sm; color: $text-secondary; }
+.chart-title { margin: 0 0 $spacing-xs; font-size: $font-size-sm; font-weight: 600; color: $text-primary; }
 .chart-box { height: 240px; }
+.chart-empty { padding: 72px 0; }
 
 .rule-code { font-weight: 500; color: $text-primary; }
-.rule-name { font-size: $font-size-xs; color: $text-secondary; }
-.muted { font-size: $font-size-xs; color: $text-disabled; }
+.rule-name { font-size: $font-size-xs; color: $text-hint; }
+.muted { font-size: $font-size-xs; color: $text-hint; }
 .details-cell { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 </style>
