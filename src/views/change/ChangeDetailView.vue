@@ -26,6 +26,10 @@
         <a-button size="small" :loading="loading" @click="fetchDetail">
           <template #icon><icon-refresh /></template>
         </a-button>
+        <a-button v-if="canSyncDiff" size="small" :loading="acting === 'sync'" @click="handleSyncDiff">同步文件变更</a-button>
+        <a-popconfirm v-if="canConfirm" content="确认后将重新自动分级并进入门禁/验证流程，确定提交？" @ok="handleConfirm">
+          <a-button size="small" type="primary" :loading="acting === 'confirm'">确认提交</a-button>
+        </a-popconfirm>
         <a-popconfirm v-if="canCancel" content="取消后不可恢复，确定取消该变更？" @ok="handleCancel">
           <a-button size="small" status="danger" :loading="acting === 'cancel'">取消变更</a-button>
         </a-popconfirm>
@@ -38,6 +42,11 @@
     <PageError v-if="loadError && !detail" :description="`变更单 #${changeId} 加载失败`" :loading="loading" @retry="fetchDetail" />
     <a-spin v-else :loading="loading" style="width: 100%">
       <div v-if="detail" class="detail-body">
+        <!-- 待确认阶段提示 -->
+        <a-alert v-if="detail.status === 'pending_confirmation'" type="info">
+          <template #title>待确认影响范围与文件变更</template>
+          请核对影响对象（确认/拒绝建议项）、点击「同步文件变更」拉取文件差异；确认无误后点击顶部「确认提交」，系统将重新自动分级并进入门禁裁决（若开启 CI 四阶段验证则先进入验证中）。确认前可随时取消变更。
+        </a-alert>
         <!-- ===== 基本信息 ===== -->
         <a-card title="基本信息" :bordered="false" class="panel">
           <a-descriptions :column="3" size="small" class="desc">
@@ -47,11 +56,21 @@
             <a-descriptions-item label="声明级别">{{ CHANGE_TYPE_MAP[detail.declared_type]?.text || detail.declared_type }}</a-descriptions-item>
             <a-descriptions-item label="判定级别">{{ CHANGE_TYPE_MAP[detail.determined_type]?.text || detail.determined_type }}</a-descriptions-item>
             <a-descriptions-item label="需人工审批">{{ detail.requires_approval ? '是' : '否' }}</a-descriptions-item>
+            <a-descriptions-item label="主应用">
+              <template v-if="detail.primary_business_app_id">{{ appName(detail.primary_business_app_id) }}</template>
+              <span v-else>-</span>
+            </a-descriptions-item>
+            <a-descriptions-item label="基线版本">
+              <span class="mono-text">{{ detail.previous_code_ref || '-' }}</span>
+            </a-descriptions-item>
+            <a-descriptions-item label="目标版本">
+              <span class="mono-text">{{ detail.code_ref || '-' }}</span>
+            </a-descriptions-item>
             <a-descriptions-item label="灰度阶梯">
               {{ detail.gray_scale.length ? detail.gray_scale.join(' → ') + '%' : '按级别默认' }}
             </a-descriptions-item>
             <a-descriptions-item label="观察时长">{{ detail.observe_secs ? `${detail.observe_secs}s` : '默认' }}</a-descriptions-item>
-            <a-descriptions-item label="版本标识"><span class="mono-text">{{ detail.code_ref || '-' }}</span></a-descriptions-item>
+            <a-descriptions-item label="高优先级">{{ detail.high_priority ? '是' : '否' }}</a-descriptions-item>
             <a-descriptions-item label="外部链接">
               <a-link v-if="detail.external_url" :href="detail.external_url" target="_blank">{{ detail.external_url }}</a-link>
               <span v-else>-</span>
@@ -90,8 +109,12 @@
               <a-tag size="small" :color="grading.requires_approval ? 'orange' : 'green'">
                 {{ grading.requires_approval ? '需人工审批' : '无需审批' }}
               </a-tag>
+              <a-tag v-if="grading.has_active_p1_incident" size="small" color="red">存在活跃 P1+ 告警</a-tag>
               <span v-if="gradingThreshold" class="grading-threshold">
                 单文件行数阈值：{{ gradingThreshold }}
+              </span>
+              <span v-if="grading.affected_app_ids?.length" class="grading-threshold">
+                已确认应用 {{ grading.affected_app_ids.length }} 个
               </span>
             </div>
             <ul v-if="grading.reasons?.length" class="reason-list">
@@ -104,7 +127,7 @@
               </a-space>
             </div>
           </template>
-          <a-empty v-else description="暂无分级快照" />
+          <a-empty v-else :description="detail.status === 'pending_confirmation' || detail.status === 'collecting' ? '确认提交后生成自动分级快照' : '暂无分级快照'" />
         </a-card>
 
         <!-- ===== 影响对象 ===== -->
@@ -187,6 +210,11 @@
 
         <!-- ===== 文件变更明细 ===== -->
         <a-card title="文件变更明细" :bordered="false" class="panel">
+          <template #extra>
+            <a-button v-if="canSyncDiff" size="small" :loading="acting === 'sync'" @click="handleSyncDiff">
+              <template #icon><icon-refresh /></template>同步文件变更
+            </a-button>
+          </template>
           <a-table :data="detail.files" :columns="fileColumns" :pagination="false" size="small" row-key="id">
             <template #file_path="{ record }"><span class="mono-text">{{ record.file_path }}</span></template>
             <template #file_kind="{ record }">
@@ -196,7 +224,7 @@
             </template>
             <template #additions="{ record }"><span class="text-add">+{{ record.additions }}</span></template>
             <template #deletions="{ record }"><span class="text-del">-{{ record.deletions }}</span></template>
-            <template #empty><a-empty description="未提供文件变更明细" /></template>
+            <template #empty><a-empty description="暂无文件变更明细，可点击「同步文件变更」拉取" /></template>
           </a-table>
         </a-card>
 
@@ -221,7 +249,7 @@
               <div class="row-sub">{{ formatTime(record.started_at) }}</div>
               <div class="row-sub">{{ formatTime(record.finished_at) }}</div>
             </template>
-            <template #empty><a-empty description="暂无验证阶段" /></template>
+            <template #empty><a-empty description="暂无验证阶段（确认提交后按配置进入 CI 验证）" /></template>
           </a-table>
         </a-card>
 
@@ -598,6 +626,15 @@ const canPriorityJump = computed(() => {
   const d = detail.value
   return !!d && canUpdate.value && d.status === 'queued' && d.high_priority
 })
+// 待确认阶段：可同步文件差异，并确认提交进入分级/门禁
+const canSyncDiff = computed(() => {
+  const d = detail.value
+  return !!d && canUpdate.value && ['collecting', 'pending_confirmation'].includes(d.status)
+})
+const canConfirm = computed(() => {
+  const d = detail.value
+  return !!d && canUpdate.value && d.status === 'pending_confirmation'
+})
 
 async function fetchDetail() {
   loading.value = true
@@ -633,6 +670,25 @@ async function handleRecheck() {
     Message.success('已重新执行门禁裁决')
     await fetchDetail()
   } catch { /* 拦截器已提示 */ } finally { acting.value = '' }
+}
+
+async function handleSyncDiff() {
+  acting.value = 'sync'
+  try {
+    const res = await changeApi.syncChangeDiff(changeId.value)
+    const sourceLabel = res.data.source === 'git_diff_service' ? 'Git Diff 服务' : 'CI 上报'
+    Message.success(`已同步 ${res.data.file_count} 个文件变更（来源：${sourceLabel}）`)
+    await fetchDetail()
+  } catch { /* 拦截器已提示（未配置 diff 服务且 CI 未上报等） */ } finally { acting.value = '' }
+}
+
+async function handleConfirm() {
+  acting.value = 'confirm'
+  try {
+    await changeApi.confirmChange(changeId.value)
+    Message.success('已确认，已重新分级并进入后续流程')
+    await fetchDetail()
+  } catch { /* 拦截器已提示（未确认影响对象等） */ } finally { acting.value = '' }
 }
 
 async function handleUnfreeze() {

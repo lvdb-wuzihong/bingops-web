@@ -17,9 +17,54 @@
       <a-col :xs="24" :lg="17">
         <a-card title="基本信息" :bordered="false" class="form-card">
           <a-form :model="form" layout="vertical">
-            <a-form-item field="title" label="标题" required>
-              <a-input v-model="form.title" :max-length="256" show-word-limit placeholder="简明描述本次变更内容，如：app-gateway 发布 v1.2.3" />
+            <a-form-item
+              label="主应用"
+              tooltip="本次发布的主业务应用。选择后自动从 CMDB 读取当前部署版本作为基线版本，并带出依赖应用建议（待确认）"
+            >
+              <a-select
+                v-model="form.primary_business_app_id"
+                placeholder="选择主业务应用（自动带出当前部署版本）"
+                allow-clear
+                show-search
+                :filter-option="filterAppOption"
+                :loading="versionLoading"
+                @change="onPrimaryAppChange"
+              >
+                <a-option v-for="a in appOptions" :key="a.id" :value="a.id">
+                  {{ a.name }}（{{ a.app_code }}）
+                </a-option>
+              </a-select>
+              <template #extra>
+                <span v-if="!form.primary_business_app_id" class="tip-line">
+                  选择主应用后自动读取 CMDB 当前部署版本作为基线，并带出 CMDB 依赖建议
+                </span>
+                <span v-else-if="versionLoading" class="tip-line">正在读取 CMDB 当前部署版本…</span>
+                <span v-else-if="versionInfo && versionInfo.resolved" class="tip-line">
+                  当前部署版本：<span class="version-tag">{{ versionInfo.current_version }}</span>
+                  （来源 CMDB k8s_workload，已自动填入基线版本）
+                </span>
+                <span v-else-if="versionInfo" class="tip-line">未能从 CMDB 解析当前部署版本，请手工填写基线版本（可留空）</span>
+                <span v-else-if="versionError" class="tip-line">读取当前部署版本失败，可手工填写基线版本</span>
+              </template>
             </a-form-item>
+
+            <a-row :gutter="16">
+              <a-col :span="12">
+                <a-form-item label="基线版本（旧 TAG）">
+                  <a-input v-model="form.previous_code_ref" placeholder="留空自动读取主应用 CMDB 当前版本" />
+                </a-form-item>
+              </a-col>
+              <a-col :span="12">
+                <a-form-item label="目标版本（新 TAG）">
+                  <a-input v-model="form.code_ref" placeholder="如 v1.2.3（git tag/commit）" />
+                </a-form-item>
+              </a-col>
+            </a-row>
+
+            <a-form-item label="标题">
+              <a-input v-model="form.title" :max-length="256" show-word-limit placeholder="可留空：自动生成「主应用名 发布 目标版本」" />
+            </a-form-item>
+
             <a-row :gutter="16">
               <a-col :span="8">
                 <a-form-item field="declared_type" label="声明级别">
@@ -27,7 +72,7 @@
                     <a-option v-for="(m, k) in CHANGE_TYPE_MAP" :key="k" :value="k">{{ m.text }}</a-option>
                   </a-select>
                   <template #extra>
-                    <span class="tip-line">最终级别由系统自动分级判定，不允许人工降级</span>
+                    <span class="tip-line">最终级别由系统在确认时自动分级判定，不允许人工降级</span>
                   </template>
                 </a-form-item>
               </a-col>
@@ -57,122 +102,124 @@
             </a-form-item>
 
             <a-form-item field="description" label="变更描述">
-              <a-textarea v-model="form.description" placeholder="背景、变更内容与影响说明" :auto-size="{ minRows: 3, maxRows: 6 }" />
-            </a-form-item>
-            <a-form-item field="rollback_cmd" label="回滚方案">
-              <a-textarea v-model="form.rollback_cmd" placeholder="回滚步骤/命令（如 helm rollback 指定版本）" :auto-size="{ minRows: 2, maxRows: 5 }" class="mono-input" />
+              <a-textarea v-model="form.description" placeholder="背景、变更内容与影响说明（可选）" :auto-size="{ minRows: 2, maxRows: 5 }" />
             </a-form-item>
           </a-form>
         </a-card>
 
-        <a-card title="关联信息" :bordered="false" class="form-card">
-          <a-form :model="form" layout="vertical">
-            <a-row :gutter="16">
-              <a-col :span="12">
-                <a-form-item label="仓库地址（repo_url）">
-                  <a-input v-model="form.repo_url" placeholder="按规范化规则匹配 CMDB 业务应用" />
-                </a-form-item>
-              </a-col>
-              <a-col :span="12">
-                <a-form-item label="版本标识（code_ref）">
-                  <a-input v-model="form.code_ref" placeholder="git tag / commit，如 v1.2.3" />
-                </a-form-item>
-              </a-col>
-            </a-row>
-            <a-form-item label="外部链接（external_url）">
-              <a-input v-model="form.external_url" placeholder="CI pipeline / MR 链接，可选" />
-            </a-form-item>
-          </a-form>
-        </a-card>
-
-        <a-card title="影响范围" :bordered="false" class="form-card">
-          <a-form :model="form" layout="vertical">
-            <a-form-item label="受影响业务应用">
-              <a-select
-                v-model="form.business_app_ids"
-                placeholder="选择受影响的 CMDB 业务应用（核心链路应用将提升风险等级）"
-                multiple
-                allow-clear
-                show-search
-                :filter-option="filterAppOption"
-              >
-                <a-option v-for="a in appOptions" :key="a.id" :value="a.id">
-                  {{ a.name }}（{{ a.app_code }}）
-                </a-option>
-              </a-select>
-              <template #extra>
-                <span class="tip-line">影响对象决定自动分级、错误预算门禁与冻结判断，请尽量准确勾选</span>
-              </template>
-            </a-form-item>
-            <a-form-item label="受影响资源">
-              <a-select
-                v-model="form.resource_ids"
-                placeholder="搜索并选择受影响的 CMDB 资源（按名称/IP）"
-                multiple
-                allow-clear
-                show-search
-                :filter-option="false"
-                @search="onResourceSearch"
-              >
-                <a-option v-for="r in resourceOptions" :key="r.id" :value="r.id">
-                  {{ r.name }}<span v-if="r.provider_id" class="opt-sub">（{{ r.provider_id }}）</span>
-                </a-option>
-              </a-select>
-            </a-form-item>
-          </a-form>
-        </a-card>
-
-        <a-card title="发布策略（可选）" :bordered="false" class="form-card">
-          <a-form :model="form" layout="vertical">
-            <a-row :gutter="16">
-              <a-col :span="12">
-                <a-form-item label="灰度阶梯（%）">
-                  <a-input v-model="form.gray_scale_text" placeholder="逗号分隔且递增、以 100 结尾，如 10,30,100" />
+        <!-- 更多选项（折叠，均非必填） -->
+        <a-card title="更多选项（可选）" :bordered="false" class="form-card">
+          <a-collapse :default-active-key="[]" :bordered="false">
+            <a-collapse-item key="scope" header="影响范围与关联信息（其他应用 / 资源 / 仓库 / 链接 / 回滚方案）">
+              <a-form :model="form" layout="vertical">
+                <a-form-item label="其他受影响业务应用">
+                  <a-select
+                    v-model="form.business_app_ids"
+                    placeholder="除主应用外，勾选其他受影响的 CMDB 业务应用"
+                    multiple
+                    allow-clear
+                    show-search
+                    :filter-option="filterAppOption"
+                  >
+                    <a-option v-for="a in appOptions" :key="a.id" :value="a.id">
+                      {{ a.name }}（{{ a.app_code }}）
+                    </a-option>
+                  </a-select>
                   <template #extra>
-                    <span class="tip-line">留空使用级别默认灰度（标准 10,30,100 / 普通 5,10,30,100）；当前 Jenkins 全量发布不消费灰度阶梯</span>
+                    <span class="tip-line">核心链路应用会提升风险等级；主应用会自动纳入影响范围</span>
                   </template>
                 </a-form-item>
-              </a-col>
-              <a-col :span="12">
-                <a-form-item label="每步观察时长（秒）">
-                  <a-input-number v-model="form.observe_secs" :min="0" :step="60" hide-button style="width: 100%" />
-                  <template #extra>
-                    <span class="tip-line">留 0 = 使用门禁默认观察时长（一般 300s，紧急 60s）</span>
-                  </template>
+                <a-form-item label="受影响资源">
+                  <a-select
+                    v-model="form.resource_ids"
+                    placeholder="搜索并选择受影响的 CMDB 资源（按名称/IP）"
+                    multiple
+                    allow-clear
+                    show-search
+                    :filter-option="false"
+                    @search="onResourceSearch"
+                  >
+                    <a-option v-for="r in resourceOptions" :key="r.id" :value="r.id">
+                      {{ r.name }}<span v-if="r.provider_id" class="opt-sub">（{{ r.provider_id }}）</span>
+                    </a-option>
+                  </a-select>
                 </a-form-item>
-              </a-col>
-            </a-row>
-          </a-form>
-        </a-card>
+                <a-row :gutter="16">
+                  <a-col :span="12">
+                    <a-form-item label="仓库地址（repo_url）">
+                      <a-input v-model="form.repo_url" placeholder="留空取主应用 CMDB 配置的仓库地址" />
+                    </a-form-item>
+                  </a-col>
+                  <a-col :span="12">
+                    <a-form-item label="外部链接（external_url）">
+                      <a-input v-model="form.external_url" placeholder="CI pipeline / MR 链接，可选" />
+                    </a-form-item>
+                  </a-col>
+                </a-row>
+                <a-form-item label="回滚方案">
+                  <a-textarea
+                    v-model="form.rollback_cmd"
+                    placeholder="可选。应用版本回滚 = 新建变更单重发旧 TAG 走同一 CI/CD 流水线，无需填写回滚命令"
+                    :auto-size="{ minRows: 2, maxRows: 4 }"
+                    class="mono-input"
+                  />
+                </a-form-item>
+              </a-form>
+            </a-collapse-item>
 
-        <a-card title="文件变更明细" :bordered="false" class="form-card">
-          <div class="files-hint">
-            自动分级依据：全部 config → 标准；包含 code/other 或单文件增删超阈值 → 至少普通；包含 schema → 普通 + 高风险 + 必须审批；不填文件信息将保守判定为普通。
-          </div>
-          <a-table :data="form.files" :columns="fileColumns" :pagination="false" size="small" row-key="key">
-            <template #file_path="{ rowIndex }">
-              <a-input v-model="form.files[rowIndex].file_path" placeholder="如 src/app.py" size="small" />
-            </template>
-            <template #file_kind="{ rowIndex }">
-              <a-select v-model="form.files[rowIndex].file_kind" size="small">
-                <a-option v-for="(m, k) in CHANGE_FILE_KIND_MAP" :key="k" :value="k">{{ m.text }}</a-option>
-              </a-select>
-            </template>
-            <template #additions="{ rowIndex }">
-              <a-input-number v-model="form.files[rowIndex].additions" :min="0" size="small" hide-button style="width: 100%" />
-            </template>
-            <template #deletions="{ rowIndex }">
-              <a-input-number v-model="form.files[rowIndex].deletions" :min="0" size="small" hide-button style="width: 100%" />
-            </template>
-            <template #file_actions="{ rowIndex }">
-              <a-button type="text" size="mini" status="danger" @click="removeFileRow(rowIndex)">
-                <template #icon><icon-delete /></template>
+            <a-collapse-item key="policy" header="发布策略（灰度阶梯 / 观察时长）">
+              <a-form :model="form" layout="vertical">
+                <a-row :gutter="16">
+                  <a-col :span="12">
+                    <a-form-item label="灰度阶梯（%）">
+                      <a-input v-model="form.gray_scale_text" placeholder="逗号分隔且递增、以 100 结尾，如 10,30,100" />
+                      <template #extra>
+                        <span class="tip-line">留空使用级别默认灰度（标准 10,30,100 / 普通 5,10,30,100）；当前 Jenkins 全量发布不消费灰度阶梯</span>
+                      </template>
+                    </a-form-item>
+                  </a-col>
+                  <a-col :span="12">
+                    <a-form-item label="每步观察时长（秒）">
+                      <a-input-number v-model="form.observe_secs" :min="0" :step="60" hide-button style="width: 100%" />
+                      <template #extra>
+                        <span class="tip-line">留 0 = 使用门禁默认观察时长（一般 300s，紧急 60s）</span>
+                      </template>
+                    </a-form-item>
+                  </a-col>
+                </a-row>
+              </a-form>
+            </a-collapse-item>
+
+            <a-collapse-item key="files" header="文件变更明细（留空则建单后在详情页「同步文件变更」）">
+              <div class="files-hint">
+                自动分级依据：全部 config → 标准；包含 code/other 或单文件增删超阈值 → 至少普通；包含 schema → 普通 + 高风险 + 必须审批。建单后可在详情页点击「同步文件变更」从外部 Git Diff 服务拉取或读取 CI 上报结果，无需手填。
+              </div>
+              <a-table :data="form.files" :columns="fileColumns" :pagination="false" size="small" row-key="key">
+                <template #file_path="{ rowIndex }">
+                  <a-input v-model="form.files[rowIndex].file_path" placeholder="如 src/app.py" size="small" />
+                </template>
+                <template #file_kind="{ rowIndex }">
+                  <a-select v-model="form.files[rowIndex].file_kind" size="small">
+                    <a-option v-for="(m, k) in CHANGE_FILE_KIND_MAP" :key="k" :value="k">{{ m.text }}</a-option>
+                  </a-select>
+                </template>
+                <template #additions="{ rowIndex }">
+                  <a-input-number v-model="form.files[rowIndex].additions" :min="0" size="small" hide-button style="width: 100%" />
+                </template>
+                <template #deletions="{ rowIndex }">
+                  <a-input-number v-model="form.files[rowIndex].deletions" :min="0" size="small" hide-button style="width: 100%" />
+                </template>
+                <template #file_actions="{ rowIndex }">
+                  <a-button type="text" size="mini" status="danger" @click="removeFileRow(rowIndex)">
+                    <template #icon><icon-delete /></template>
+                  </a-button>
+                </template>
+              </a-table>
+              <a-button type="dashed" size="small" long class="add-file-btn" @click="addFileRow">
+                <template #icon><icon-plus /></template>添加文件
               </a-button>
-            </template>
-          </a-table>
-          <a-button type="dashed" size="small" long class="add-file-btn" @click="addFileRow">
-            <template #icon><icon-plus /></template>添加文件
-          </a-button>
+            </a-collapse-item>
+          </a-collapse>
         </a-card>
       </a-col>
 
@@ -180,7 +227,7 @@
       <a-col :xs="24" :lg="7">
         <a-card title="门禁预检" :bordered="false" class="form-card">
           <p class="side-hint">
-            按当前「声明级别 + 受影响业务应用」预检门禁决策（不落库）：预算充足走标准灰度；预算剩余 20%~50% 走保守灰度；低于 20% 冻结；最近 1 小时内故障暂停。
+            按当前「声明级别 + 受影响业务应用」预检门禁决策（不落库）：预算充足走标准灰度；预算剩余 20%~50% 走保守灰度；低于 20% 冻结；最近 1 小时内故障暂停。实际门禁在「确认提交」后按自动分级结果执行。
           </p>
           <a-button :loading="previewLoading" long @click="handlePreview">
             <template #icon><icon-safe /></template>执行门禁预检
@@ -206,10 +253,10 @@
 
         <a-card title="提交后流程" :bordered="false" class="form-card">
           <ol class="flow-list">
-            <li>系统自动分级（不可人工降级），写入分级快照与时间线。</li>
-            <li>进入「验证中」，等待 CI 回调静态分析 / 单元测试 / 集成测试 / 安全扫描四个阶段。</li>
-            <li>必需阶段全部通过后进入门禁裁决：直接放行 / 待审批 / 冻结。</li>
-            <li>放行后由外部 CI/CD 流水线登记执行并回调终态（成功/失败/回滚）。</li>
+            <li>提交后进入「待确认」：系统自动带出主应用当前部署版本，并写入影响对象（含 CMDB 依赖建议，需人工确认）。</li>
+            <li>在详情页点击「同步文件变更」拉取 git diff 明细（外部 Git Diff 服务或 CI 上报），核对并确认/拒绝建议影响对象。</li>
+            <li>点击「确认提交」：系统重新自动分级；平台开启 CI 四阶段验证时进入验证中，否则直接进入门禁裁决（放行 / 待审批 / 冻结）。</li>
+            <li>放行后由外部 CI/CD 流水线登记执行并回调终态；应用版本回滚 = 新建变更单重发旧 TAG 走同一流水线。</li>
           </ol>
         </a-card>
       </a-col>
@@ -230,7 +277,12 @@ import {
   CHANGE_STATUS_MAP,
   CHANGE_TYPE_MAP,
 } from '../../api/change'
-import type { IChangeCreate, IGatePreviewResponse, IChangeFileIn } from '../../api/change'
+import type {
+  IChangeCreate,
+  IChangeFileIn,
+  IGatePreviewResponse,
+  IAppCurrentVersion,
+} from '../../api/change'
 import { getApps } from '../../api/app'
 import type { IBusinessApp } from '../../api/app'
 import { getResourceOptions } from '../../api/cmdb'
@@ -249,12 +301,14 @@ interface IFileRow {
 let fileRowSeed = 1
 
 const form = reactive<{
+  primary_business_app_id: number | undefined
   title: string
   description: string
   declared_type: 'standard' | 'normal' | 'emergency'
   fix_kind: 'bugfix' | 'feature' | 'other'
   emergency_justification: string
   rollback_cmd: string
+  previous_code_ref: string
   code_ref: string
   external_url: string
   repo_url: string
@@ -265,12 +319,14 @@ const form = reactive<{
   resource_ids: number[]
   files: IFileRow[]
 }>({
+  primary_business_app_id: undefined,
   title: '',
   description: '',
   declared_type: 'normal',
   fix_kind: 'other',
   emergency_justification: '',
   rollback_cmd: '',
+  previous_code_ref: '',
   code_ref: '',
   external_url: '',
   repo_url: '',
@@ -316,6 +372,32 @@ async function onResourceSearch(keyword: string) {
   } catch { /* 搜索失败保留已有选项 */ }
 }
 
+// ---------- 主应用当前版本自动带出 ----------
+const versionLoading = ref(false)
+const versionInfo = ref<IAppCurrentVersion | null>(null)
+const versionError = ref(false)
+
+async function onPrimaryAppChange() {
+  versionInfo.value = null
+  versionError.value = false
+  form.previous_code_ref = ''
+  const appId = form.primary_business_app_id
+  if (!appId) return
+  versionLoading.value = true
+  try {
+    const res = await changeApi.getAppCurrentVersion(appId)
+    versionInfo.value = res.data
+    if (res.data.resolved && res.data.current_version) {
+      form.previous_code_ref = res.data.current_version
+    }
+  } catch {
+    // 读取失败不阻断建单：后端建单时还会再尝试自动带出当前版本
+    versionError.value = true
+  } finally {
+    versionLoading.value = false
+  }
+}
+
 // ---------- 文件行 ----------
 function addFileRow() {
   form.files.push({ key: `file-row-${fileRowSeed++}`, file_path: '', file_kind: 'code', additions: 0, deletions: 0 })
@@ -349,6 +431,15 @@ function parseGrayScale(text: string): { ok: boolean; values: number[]; error: s
   return { ok: true, values, error: '' }
 }
 
+/** 预检/提交用的受影响业务应用：主应用 + 其他应用（去重） */
+function allBusinessAppIds(): number[] {
+  const ids = [...form.business_app_ids]
+  if (form.primary_business_app_id && !ids.includes(form.primary_business_app_id)) {
+    ids.unshift(form.primary_business_app_id)
+  }
+  return ids
+}
+
 // ---------- 门禁预检 ----------
 const previewLoading = ref(false)
 const previewResult = ref<IGatePreviewResponse | null>(null)
@@ -370,7 +461,7 @@ async function handlePreview() {
   try {
     const gray = parseGrayScale(form.gray_scale_text)
     const res = await changeApi.previewChangeGate({
-      business_app_ids: form.business_app_ids,
+      business_app_ids: allBusinessAppIds(),
       determined_type: form.declared_type,
       risk_level: 'low',
       requires_approval: false,
@@ -387,8 +478,10 @@ async function handlePreview() {
 const saving = ref(false)
 
 async function handleSubmit() {
-  if (!form.title.trim()) {
-    Message.warning('请填写变更标题')
+  const title = form.title.trim()
+  const codeRef = form.code_ref.trim()
+  if (!form.primary_business_app_id && !codeRef && !title) {
+    Message.warning('请至少填写主应用、目标版本或标题')
     return
   }
   const gray = parseGrayScale(form.gray_scale_text)
@@ -415,13 +508,15 @@ async function handleSubmit() {
   }
 
   const payload: IChangeCreate = {
-    title: form.title.trim(),
+    title: title || null,
     description: form.description.trim() || null,
     declared_type: form.declared_type,
     fix_kind: form.fix_kind,
     emergency_justification: form.emergency_justification.trim() || null,
     rollback_cmd: form.rollback_cmd.trim() || null,
-    code_ref: form.code_ref.trim(),
+    primary_business_app_id: form.primary_business_app_id ?? null,
+    previous_code_ref: form.previous_code_ref.trim(),
+    code_ref: codeRef,
     external_url: form.external_url.trim(),
     repo_url: form.repo_url.trim() || null,
     gray_scale: gray.values,
@@ -435,7 +530,7 @@ async function handleSubmit() {
   saving.value = true
   try {
     const res = await changeApi.createChange(payload)
-    Message.success(`变更单 ${res.data.change_no} 已创建，进入验证阶段`)
+    Message.success(`变更单 ${res.data.change_no} 已创建，待确认影响范围与文件变更`)
     router.push({ name: 'ChangeDetail', params: { id: String(res.data.id) } })
   } catch { /* 拦截器已提示 */ } finally {
     saving.value = false
@@ -491,6 +586,11 @@ onMounted(async () => {
 }
 
 .tip-line { font-size: $font-size-xs; color: $text-hint; line-height: 1.5; }
+.version-tag {
+  font-family: $font-mono;
+  font-weight: 600;
+  color: $color-primary;
+}
 .side-hint { margin: 0 0 $spacing-sm; font-size: $font-size-xs; color: $text-hint; line-height: 1.6; }
 .opt-sub { color: $text-hint; font-size: $font-size-xs; }
 

@@ -164,6 +164,8 @@ export interface IChangeGradingSnapshot {
   reasons?: string[]
   triggers?: string[]
   threshold?: Record<string, number>
+  affected_app_ids?: number[]
+  has_active_p1_incident?: boolean
 }
 
 export interface IChangeRequest {
@@ -183,6 +185,10 @@ export interface IChangeRequest {
   risk_level: string
   creator_id: number
   rollback_cmd: string | null
+  // 主应用 ID（轻量接单起点，可空）
+  primary_business_app_id: number | null
+  // 基线版本（旧 TAG）；轻量提交时从 CMDB 当前版本自动带出
+  previous_code_ref: string
   code_ref: string
   external_url: string
   repo_url: string | null
@@ -230,13 +236,16 @@ export interface IChangeFileIn {
 }
 
 export interface IChangeCreate {
-  title: string
+  // 轻量提交：title 可留空，后端按「主应用名 + 目标版本」自动生成
+  title?: string | null
   description?: string | null
   source?: 'api' | 'ci'
   declared_type?: 'standard' | 'normal' | 'emergency'
   fix_kind?: 'bugfix' | 'feature' | 'other'
   emergency_justification?: string | null
   rollback_cmd?: string | null
+  primary_business_app_id?: number | null
+  previous_code_ref?: string
   code_ref?: string
   external_url?: string
   repo_url?: string | null
@@ -246,6 +255,44 @@ export interface IChangeCreate {
   files?: IChangeFileIn[]
   business_app_ids?: number[]
   resource_ids?: number[]
+}
+
+// 应用当前部署版本（CMDB k8s_workload.fields.images 解析）
+export interface IAppVersionWorkload {
+  resource_id: number
+  name: string
+  namespace: string
+  images: string[]
+  tag: string | null
+  tags: string[]
+  synced_at: string | null
+}
+
+export interface IAppCurrentVersion {
+  business_app_id: number
+  app_code: string
+  app_name: string
+  env: string | null
+  env_filter_applied: boolean
+  current_version: string | null
+  resolved: boolean
+  source: string
+  observed_at: string | null
+  workloads: IAppVersionWorkload[]
+}
+
+// 同步文件变更差异结果（POST /changes/{id}/diff/sync）
+export interface IDiffSyncResult {
+  change_id: number
+  change_no: string
+  change_status: string
+  synced: boolean
+  // git_diff_service | ci_reported
+  source: string
+  base_ref: string
+  head_ref: string
+  file_count: number
+  files: IChangeFile[]
 }
 
 export interface IGatePreviewRequest {
@@ -356,6 +403,8 @@ type TagMeta = { text: string; color: string }
 
 export const CHANGE_STATUS_MAP: Record<string, TagMeta> = {
   created: { text: '已创建', color: 'gray' },
+  collecting: { text: '采集中', color: 'cyan' },
+  pending_confirmation: { text: '待确认', color: 'orange' },
   verifying: { text: '验证中', color: 'blue' },
   verification_failed: { text: '验证失败', color: 'red' },
   pending_gate: { text: '待门禁裁决', color: 'cyan' },
@@ -380,8 +429,8 @@ export const CHANGE_TERMINAL_STATUSES = [
 
 // 允许调用 cancel 接口的状态（对齐后端状态机迁移矩阵）
 export const CHANGE_CANCELABLE_STATUSES = [
-  'created', 'verifying', 'pending_gate', 'pending_approval', 'frozen', 'queued',
-  'executing', 'graying', 'observing',
+  'created', 'collecting', 'pending_confirmation', 'verifying', 'pending_gate',
+  'pending_approval', 'frozen', 'queued', 'executing', 'graying', 'observing',
 ]
 
 export const CHANGE_TYPE_MAP: Record<string, TagMeta> = {
@@ -508,13 +557,19 @@ export const ANALYSIS_STATUS_MAP: Record<string, TagMeta> = {
 
 export const EVENT_ACTION_MAP: Record<string, string> = {
   created: '创建变更',
+  confirmed: '确认影响范围与文件变更',
+  diff_synced: '同步文件变更',
   status_changed: '状态流转',
   stage_updated: '验证阶段更新',
   gate_decided: '门禁裁决',
+  gate_rechecked: '重新裁决门禁',
   approval_decided: '审批决策',
   unfreeze_requested: '申请解冻特批',
   priority_jump_requested: '申请插队',
   emergency_retro_decided: '紧急补录审批',
+  impact_target_added: '手工添加影响对象',
+  impact_target_updated: '更新影响对象',
+  impact_resolved: '重新解析影响对象',
   execution_registered: '登记外部执行',
   execution_reported: '外部执行上报',
   agent_analysis_submitted: 'AI 分析回写',
@@ -576,8 +631,26 @@ export function getChangeDetail(id: number) {
   return request.get<IChangeDetail>(`/api/v1/changes/${id}`)
 }
 
+// 读取业务应用当前部署版本（CMDB k8s_workload 镜像 tag；支持 env 过滤）
+export function getAppCurrentVersion(businessAppId: number, env?: string) {
+  return request.get<IAppCurrentVersion>('/api/v1/changes/app-current-version', {
+    params: env ? { business_app_id: businessAppId, env } : { business_app_id: businessAppId },
+    silentError: true,
+  })
+}
+
 export function createChange(data: IChangeCreate) {
   return request.post<IChangeDetail>('/api/v1/changes', data)
+}
+
+// 确认影响范围/文件变更：重新自动分级，按配置进入验证或直接门禁裁决
+export function confirmChange(id: number) {
+  return request.post<IChangeDetail>(`/api/v1/changes/${id}/confirm`)
+}
+
+// 同步文件变更差异（外部 Git Diff 服务拉取，或返回 CI 已上报结果）
+export function syncChangeDiff(id: number) {
+  return request.post<IDiffSyncResult>(`/api/v1/changes/${id}/diff/sync`)
 }
 
 export function cancelChange(id: number) {

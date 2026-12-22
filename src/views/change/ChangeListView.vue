@@ -5,7 +5,7 @@
         <div>
           <div class="panel-title">变更管理</div>
           <div class="panel-desc">
-            生产变更治理与发布控制面：自动分级 → CI 验证 → 错误预算门禁 → 审批/冻结 → 外部 CI/CD 发布执行回调。
+            生产变更治理与发布控制面：轻量提交（主应用/新旧版本）→ 同步文件差异并确认影响范围 → 自动分级 → 错误预算门禁/审批/冻结 → 外部 CI/CD 发布执行回调。
           </div>
         </div>
         <a-space wrap>
@@ -69,6 +69,10 @@
         <template #title="{ record }">
           <a-link @click="goDetail(record.id)">{{ record.title }}</a-link>
           <div v-if="record.status_reason" class="row-sub">{{ record.status_reason }}</div>
+        </template>
+        <template #primary_app="{ record }">
+          <span v-if="record.primary_business_app_id">{{ appName(record.primary_business_app_id) }}</span>
+          <span v-else>-</span>
         </template>
         <template #determined_type="{ record }">
           <a-tag size="small" :color="CHANGE_TYPE_MAP[record.determined_type]?.color || 'gray'">
@@ -147,6 +151,7 @@ const pagination = reactive({ current: 1, pageSize: 20, total: 0, showTotal: tru
 const columns = [
   { title: '变更单号', slotName: 'change_no', width: 160 },
   { title: '标题', slotName: 'title', ellipsis: true, tooltip: true },
+  { title: '主应用', slotName: 'primary_app', width: 150, ellipsis: true, tooltip: true },
   { title: '判定级别', slotName: 'determined_type', width: 120 },
   { title: '风险', slotName: 'risk_level', width: 76 },
   { title: '状态', slotName: 'status', width: 110 },
@@ -167,6 +172,11 @@ function formatTime(t: string | null): string {
   return new Date(t).toLocaleString('zh-CN', {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
   })
+}
+
+function appName(id: number): string {
+  const app = appOptions.value.find(a => a.id === id)
+  return app ? app.name : `应用 #${id}`
 }
 
 function buildQuery(): IChangeQuery {
