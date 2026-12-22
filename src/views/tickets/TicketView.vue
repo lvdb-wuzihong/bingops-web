@@ -67,6 +67,10 @@
 
     <!-- 新建/编辑弹窗 -->
     <a-modal v-model:visible="formVisible" :title="editingId ? '编辑工单' : '新建工单'" :width="620" :ok-loading="formLoading" @ok="handleSubmit">
+      <a-alert v-if="!editingId" type="info" class="legacy-change-tip">
+        变更已独立为「变更管理」模块（自动分级 / 门禁 / 审批 / CI 回调），新变更请前往
+        <a-link @click="goChangeModule">变更管理</a-link> 创建。
+      </a-alert>
       <a-form :model="formData" :rules="formRules" layout="vertical" ref="formRef">
         <a-form-item field="title" label="标题">
           <a-input v-model="formData.title" placeholder="简要描述问题或需求" />
@@ -75,7 +79,7 @@
           <a-col :span="12">
             <a-form-item field="ticket_type" label="类型">
               <a-select v-model="formData.ticket_type" :disabled="!!editingId">
-                <a-option v-for="(t, k) in typeMap" :key="k" :value="k">{{ t }}</a-option>
+                <a-option v-for="(t, k) in createTypeMap" :key="k" :value="k">{{ t }}</a-option>
               </a-select>
             </a-form-item>
           </a-col>
@@ -136,6 +140,10 @@
       </template>
 
       <div v-if="detail" class="detail-body">
+        <a-alert v-if="detail.ticket_type === 'change'" type="warning" class="legacy-change-tip">
+          这是历史变更工单（只读保留）。新变更请前往「变更管理」模块创建与流转。
+          <a-link @click="goChangeModule">前往变更管理</a-link>
+        </a-alert>
         <h3 class="detail-title">{{ detail.title }}</h3>
         <a-descriptions :column="2" size="small" class="detail-desc">
           <a-descriptions-item label="类型">{{ typeMap[detail.ticket_type] || detail.ticket_type }}</a-descriptions-item>
@@ -424,6 +432,14 @@ const statusMap: Record<string, { text: string; color: string }> = {
   cancelled: { text: '已取消', color: 'red' },
 }
 const typeMap: Record<string, string> = { general: '通用', request: '申请', change: '变更', incident: '故障' }
+// 变更已迁入独立「变更管理」模块：新建表单不再提供 change 类型，历史单仍可查看
+const createTypeMap = computed(() => Object.fromEntries(Object.entries(typeMap).filter(([k]) => k !== 'change')))
+
+function goChangeModule() {
+  formVisible.value = false
+  detailVisible.value = false
+  router.push({ name: 'ChangeList' })
+}
 const priorityMap: Record<string, { text: string; color: string }> = {
   low: { text: '低', color: 'gray' },
   medium: { text: '中', color: 'blue' },
@@ -1068,6 +1084,7 @@ onMounted(async () => {
 .comment-input { display: flex; flex-direction: column; gap: $spacing-sm; align-items: flex-end; }
 
 .form-hint { font-size: $font-size-xs; color: $text-hint; margin: -8px 0 12px; }
+.legacy-change-tip { margin-bottom: $spacing-sm; }
 .attach-hint { font-size: $font-size-xs; color: $text-hint; line-height: 1.6; }
 
 .secrets-warn { margin-bottom: 12px; font-size: $font-size-xs; }

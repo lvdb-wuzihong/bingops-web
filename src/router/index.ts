@@ -237,6 +237,50 @@ const routes: RouteRecordRaw[] = [
         ],
       },
       {
+        path: 'changes',
+        name: 'ChangeManagement',
+        redirect: '/changes/list',
+        meta: { title: '变更管理', icon: 'icon-swap' },
+        children: [
+          {
+            path: 'list',
+            name: 'ChangeList',
+            component: () => import('../views/change/ChangeListView.vue'),
+            meta: { title: '变更列表' },
+          },
+          {
+            path: 'create',
+            name: 'ChangeCreate',
+            component: () => import('../views/change/ChangeCreateView.vue'),
+            meta: { title: '新建变更', hidden: true },
+          },
+          {
+            path: ':id(\\d+)',
+            name: 'ChangeDetail',
+            component: () => import('../views/change/ChangeDetailView.vue'),
+            meta: { title: '变更详情', hidden: true },
+          },
+          {
+            path: 'approvals',
+            name: 'ChangeApprovalList',
+            component: () => import('../views/change/ChangeApprovalListView.vue'),
+            meta: { title: '审批中心' },
+          },
+          {
+            path: 'slos',
+            name: 'ChangeSloList',
+            component: () => import('../views/change/ChangeSloView.vue'),
+            meta: { title: 'SLO 与预算' },
+          },
+          {
+            path: 'freezes',
+            name: 'ChangeFreezeList',
+            component: () => import('../views/change/ChangeFreezeView.vue'),
+            meta: { title: '封禁日历' },
+          },
+        ],
+      },
+      {
         path: 'system',
         name: 'System',
         redirect: '/system/users',

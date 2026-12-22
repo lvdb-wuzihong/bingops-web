@@ -30,7 +30,7 @@
       </div>
 
       <a-menu
-        :default-open-keys="['CMDB', 'System']"
+        :default-open-keys="['CMDB', 'Changes', 'System']"
         :selected-keys="selectedKeys"
         :auto-open-selected="true"
         @menu-item-click="onMenuClick"
@@ -78,6 +78,14 @@
           <a-menu-item key="TicketList">工单列表</a-menu-item>
           <a-menu-item key="TicketConfig">工单配置</a-menu-item>
           <a-menu-item key="TicketStats">统计报表</a-menu-item>
+        </a-sub-menu>
+        <a-sub-menu key="Changes">
+          <template #icon><icon-swap /></template>
+          <template #title>变更管理</template>
+          <a-menu-item key="ChangeList">变更列表</a-menu-item>
+          <a-menu-item key="ChangeApprovalList">审批中心</a-menu-item>
+          <a-menu-item key="ChangeSloList">SLO 与预算</a-menu-item>
+          <a-menu-item key="ChangeFreezeList">封禁日历</a-menu-item>
         </a-sub-menu>
         <a-sub-menu key="System">
           <template #icon><icon-settings /></template>
@@ -184,6 +192,7 @@ import { changePassword } from '../api/auth'
 import {
   IconDashboard,
   IconStorage,
+  IconSwap,
   IconCloudDownload,
   IconCode,
   IconFile,
@@ -219,6 +228,8 @@ const selectedKeys = computed(() => {
     AlertRuleEdit: 'AlertRuleList',     // 告警规则整页编辑
     AppTopology: 'BusinessAppList',     // 应用关系视图整页
     JobExecutionDetail: 'JobExecutionList',
+    ChangeCreate: 'ChangeList',         // 新建变更整页
+    ChangeDetail: 'ChangeList',         // 变更详情整页
   }
   const name = route.name as string
   return [alias[name] || name]

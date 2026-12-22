@@ -90,8 +90,8 @@ export interface IResourceOption {
   labels: Record<string, string> | null
 }
 
-export function getResourceOptions(params?: { keyword?: string; model_id?: number; status?: string; limit?: number }) {
-  return request.get<IResourceOption[]>('/api/v1/cmdb/resources/options', { params })
+export function getResourceOptions(params?: { keyword?: string; model_id?: number; status?: string; limit?: number }, config?: AxiosRequestConfig) {
+  return request.get<IResourceOption[]>('/api/v1/cmdb/resources/options', { ...config, params })
 }
 
 // 获取资源详情（config 供调用方传 silentError 等选项）
