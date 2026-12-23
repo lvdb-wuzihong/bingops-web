@@ -262,6 +262,10 @@ export interface IAppVersionWorkload {
   resource_id: number
   name: string
   namespace: string
+  // 推断出的工作负载环境（tag > namespace > name），可为空
+  env: string | null
+  // tag | namespace | name
+  env_source: string | null
   images: string[]
   tag: string | null
   tags: string[]
@@ -276,6 +280,10 @@ export interface IAppCurrentVersion {
   env_filter_applied: boolean
   current_version: string | null
   resolved: boolean
+  // resolved | no_image_tag | multiple_environments | multiple_versions
+  resolution_reason: string
+  // 各环境版本映射（每个环境首个 tag），如 { test: "test", prod: "master" }
+  environment_versions: Record<string, string>
   source: string
   observed_at: string | null
   workloads: IAppVersionWorkload[]

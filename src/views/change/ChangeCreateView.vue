@@ -39,11 +39,25 @@
                   选择主应用后自动读取 CMDB 当前部署版本作为基线，并带出 CMDB 依赖建议
                 </span>
                 <span v-else-if="versionLoading" class="tip-line">正在读取 CMDB 当前部署版本…</span>
-                <span v-else-if="versionInfo && versionInfo.resolved" class="tip-line">
-                  当前部署版本：<span class="version-tag">{{ versionInfo.current_version }}</span>
-                  （来源 CMDB k8s_workload，已自动填入基线版本）
-                </span>
-                <span v-else-if="versionInfo" class="tip-line">未能从 CMDB 解析当前部署版本，请手工填写基线版本（可留空）</span>
+                <template v-else-if="versionInfo">
+                  <span v-if="versionInfo.resolved && versionInfo.current_version" class="tip-line">
+                    当前部署版本：<span class="version-tag">{{ versionInfo.current_version }}</span>
+                    （来源 CMDB k8s_workload，已自动填入基线版本）
+                  </span>
+                  <div
+                    v-else-if="versionInfo.resolution_reason === 'multiple_environments' && envOptions.length"
+                    class="version-env-row"
+                  >
+                    <span class="tip-line">
+                      检测到多个环境版本，已默认填入
+                      <span class="version-tag">{{ selectedEnv }}</span> 环境版本作为基线，可切换：
+                    </span>
+                    <a-select v-model="selectedEnv" size="mini" class="version-env-select" @change="onEnvChange">
+                      <a-option v-for="e in envOptions" :key="e" :value="e">{{ e }}：{{ environmentVersions[e] }}</a-option>
+                    </a-select>
+                  </div>
+                  <span v-else class="tip-line">{{ resolutionHint }}</span>
+                </template>
                 <span v-else-if="versionError" class="tip-line">读取当前部署版本失败，可手工填写基线版本</span>
               </template>
             </a-form-item>
@@ -376,10 +390,29 @@ async function onResourceSearch(keyword: string) {
 const versionLoading = ref(false)
 const versionInfo = ref<IAppCurrentVersion | null>(null)
 const versionError = ref(false)
+const selectedEnv = ref('')
+
+const environmentVersions = computed<Record<string, string>>(() => versionInfo.value?.environment_versions || {})
+const envOptions = computed(() => Object.keys(environmentVersions.value))
+
+// 未能解析时的原因文案（与后端 resolution_reason 对齐）
+const resolutionHint = computed(() => {
+  const reason = versionInfo.value?.resolution_reason
+  if (reason === 'no_image_tag') return '未能从 CMDB 解析当前部署版本（镜像未带 tag），请手工填写基线版本（可留空）'
+  if (reason === 'multiple_versions') return '同一环境存在多个版本无法自动区分，请手工填写基线版本（可留空）'
+  return '未能从 CMDB 解析当前部署版本，请手工填写基线版本（可留空）'
+})
+
+// 环境切换：回填对应环境的部署版本作为基线（用户仍可手工改）
+function onEnvChange() {
+  const tag = environmentVersions.value[selectedEnv.value]
+  if (tag) form.previous_code_ref = tag
+}
 
 async function onPrimaryAppChange() {
   versionInfo.value = null
   versionError.value = false
+  selectedEnv.value = ''
   form.previous_code_ref = ''
   const appId = form.primary_business_app_id
   if (!appId) return
@@ -387,11 +420,18 @@ async function onPrimaryAppChange() {
   try {
     const res = await changeApi.getAppCurrentVersion(appId)
     versionInfo.value = res.data
+    const envs = res.data.environment_versions || {}
+    const envKeys = Object.keys(envs)
     if (res.data.resolved && res.data.current_version) {
       form.previous_code_ref = res.data.current_version
+    } else if (res.data.resolution_reason === 'multiple_environments' && envKeys.length) {
+      // 多环境无法自动判定：默认取 prod 版本作为基线（无 prod 时取第一个环境）
+      const pick = envKeys.includes('prod') ? 'prod' : envKeys[0]
+      selectedEnv.value = pick
+      form.previous_code_ref = envs[pick] || ''
     }
   } catch {
-    // 读取失败不阻断建单：后端建单时还会再尝试自动带出当前版本
+    // 读取失败不阻断建单：可手工填写基线版本
     versionError.value = true
   } finally {
     versionLoading.value = false
@@ -591,6 +631,13 @@ onMounted(async () => {
   font-weight: 600;
   color: $color-primary;
 }
+.version-env-row {
+  display: flex;
+  align-items: center;
+  gap: $spacing-sm;
+  flex-wrap: wrap;
+}
+.version-env-select { width: 190px; }
 .side-hint { margin: 0 0 $spacing-sm; font-size: $font-size-xs; color: $text-hint; line-height: 1.6; }
 .opt-sub { color: $text-hint; font-size: $font-size-xs; }
 
