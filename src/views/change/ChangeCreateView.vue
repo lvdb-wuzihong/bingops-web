@@ -45,7 +45,7 @@
                     （来源 CMDB k8s_workload，已自动填入基线版本）
                   </span>
                   <div
-                    v-else-if="versionInfo.resolution_reason === 'multiple_environments' && envOptions.length"
+                    v-else-if="isMultiEnv && envOptions.length"
                     class="version-env-row"
                   >
                     <span class="tip-line">
@@ -394,6 +394,10 @@ const selectedEnv = ref('')
 
 const environmentVersions = computed<Record<string, string>>(() => versionInfo.value?.environment_versions || {})
 const envOptions = computed(() => Object.keys(environmentVersions.value))
+// 多环境判定：优先 resolution_reason；同时兼容 environment_versions 已给出多个环境的情况
+const isMultiEnv = computed(() =>
+  versionInfo.value?.resolution_reason === 'multiple_environments' || envOptions.value.length > 1,
+)
 
 // 未能解析时的原因文案（与后端 resolution_reason 对齐）
 const resolutionHint = computed(() => {
@@ -424,7 +428,10 @@ async function onPrimaryAppChange() {
     const envKeys = Object.keys(envs)
     if (res.data.resolved && res.data.current_version) {
       form.previous_code_ref = res.data.current_version
-    } else if (res.data.resolution_reason === 'multiple_environments' && envKeys.length) {
+    } else if (
+      (res.data.resolution_reason === 'multiple_environments' || envKeys.length > 1)
+      && envKeys.length
+    ) {
       // 多环境无法自动判定：默认取 prod 版本作为基线（无 prod 时取第一个环境）
       const pick = envKeys.includes('prod') ? 'prod' : envKeys[0]
       selectedEnv.value = pick
