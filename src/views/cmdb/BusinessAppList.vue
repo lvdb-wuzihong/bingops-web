@@ -30,6 +30,18 @@
         @page-size-change="onPageSizeChange"
       >
         <template #app_code="{ record }"><a-tag size="small" color="arcoblue">{{ record.app_code }}</a-tag></template>
+        <template #owners="{ record }">
+          <a-space v-if="(record.owners || []).length" wrap size="mini">
+            <a-tag
+              v-for="(o, i) in record.owners"
+              :key="`${o.name}-${o.role}-${i}`"
+              size="small"
+              :color="o.role === 'primary' ? 'arcoblue' : 'gray'"
+            >{{ o.name }}{{ o.role === 'primary' ? '（主）' : '（备）' }}</a-tag>
+          </a-space>
+          <span v-else-if="record.owner">{{ record.owner }}</span>
+          <span v-else>-</span>
+        </template>
         <template #business="{ record }">
           <a-tag v-if="record.business_id" size="small" color="cyan">{{ domainNameMap[record.business_id] || `#${record.business_id}` }}</a-tag>
           <span v-else>-</span>
@@ -74,9 +86,24 @@
         </a-row>
         <a-row :gutter="16">
           <a-col :span="12"><a-form-item field="team" label="团队"><a-input v-model="formData.team" placeholder="如：基础架构" /></a-form-item></a-col>
-          <a-col :span="12"><a-form-item field="owner" label="负责人"><a-input v-model="formData.owner" placeholder="如：张三" /></a-form-item></a-col>
+          <a-col :span="12"><a-form-item field="department" label="部门"><a-input v-model="formData.department" placeholder="如：技术部" /></a-form-item></a-col>
         </a-row>
-        <a-form-item field="department" label="部门"><a-input v-model="formData.department" placeholder="如：技术部" /></a-form-item>
+        <a-form-item label="接口人（A/B 角）">
+          <div class="owner-editor">
+            <div v-for="(row, idx) in ownerRows" :key="idx" class="owner-row">
+              <a-input v-model="row.name" placeholder="接口人姓名，如：张三" style="width: 180px" />
+              <a-select v-model="row.role" style="width: 110px">
+                <a-option value="primary">主（A 角）</a-option>
+                <a-option value="backup">备（B 角）</a-option>
+              </a-select>
+              <a-button type="text" status="danger" @click="ownerRows.splice(idx, 1)"><template #icon><icon-delete /></template></a-button>
+            </div>
+            <a-button type="dashed" size="small" @click="addOwnerRow">
+              <template #icon><icon-plus /></template>添加接口人
+            </a-button>
+            <p class="owner-hint">主接口人至多一名，备接口人可多名；列表按负责人筛选会匹配任一接口人（不分主备）</p>
+          </div>
+        </a-form-item>
         <a-form-item field="business_id" label="归属业务域">
           <a-select v-model="formData.business_id" placeholder="可选：应用之上的业务分组" allow-clear>
             <a-option v-for="d in domains" :key="d.id" :value="d.id">{{ d.name }}（{{ d.code }}）</a-option>
@@ -217,7 +244,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { IconPlus, IconEdit, IconDelete, IconApps, IconCopy, IconBranch, IconStorage, IconRefresh } from '@arco-design/web-vue/es/icon'
 import * as appApi from '../../api/app'
-import type { IBusinessApp, IAppResource, IBusinessDomain, IAppDependency } from '../../api/app'
+import type { IBusinessApp, IAppResource, IBusinessDomain, IAppDependency, IAppOwnerContact } from '../../api/app'
 import { getTagDefinitions } from '../../api/tag'
 import PageError from '../../components/PageError.vue'
 
@@ -234,7 +261,7 @@ const columns = [
   { title: '应用名称', dataIndex: 'name', width: 150 },
   { title: '业务域', slotName: 'business', width: 100 },
   { title: '团队', dataIndex: 'team', width: 110 },
-  { title: '负责人', dataIndex: 'owner', width: 90 },
+  { title: '接口人', slotName: 'owners', width: 150 },
   { title: '仓库', slotName: 'repo_url', width: 150 },
   { title: '流水线', slotName: 'pipelines', width: 120 },
   { title: '操作', slotName: 'actions', width: 180 },
@@ -258,10 +285,41 @@ const formVisible = ref(false)
 const formLoading = ref(false)
 const editingId = ref<number | null>(null)
 const formRef = ref()
-const formData = reactive({ app_code: '', name: '', team: '', owner: '', department: '', repo_url: '', description: '', business_id: undefined as number | undefined })
+const formData = reactive({ app_code: '', name: '', team: '', department: '', repo_url: '', description: '', business_id: undefined as number | undefined })
 const formRules = { app_code: [{ required: true, message: '请输入编码' }], name: [{ required: true, message: '请输入名称' }] }
+// 接口人编辑行（提交时收敛为 owners 数组：主接口人至多一名，同角色同名不可重复）
+type OwnerRow = { name: string; role: 'primary' | 'backup' }
+const ownerRows = ref<OwnerRow[]>([])
 // 流水线编辑行（提交时收敛为 {env: url} map）
 const pipelineRows = ref<Array<{ env: string; url: string }>>([])
+
+function addOwnerRow() {
+  ownerRows.value.push({ name: '', role: 'primary' })
+}
+
+// 空姓名行忽略；校验主接口人唯一与同角色同名重复
+function buildOwners(): IAppOwnerContact[] | null {
+  const owners: IAppOwnerContact[] = []
+  const seen = new Set<string>()
+  let primaries = 0
+  for (const row of ownerRows.value) {
+    const name = row.name.trim()
+    if (!name) continue
+    const role: OwnerRow['role'] = row.role === 'backup' ? 'backup' : 'primary'
+    const key = `${name}/${role}`
+    if (seen.has(key)) {
+      Message.warning(`接口人重复：${name}（${role === 'primary' ? '主' : '备'}）`)
+      return null
+    }
+    seen.add(key)
+    if (role === 'primary') {
+      primaries += 1
+      if (primaries > 1) { Message.warning('主接口人至多一名'); return null }
+    }
+    owners.push({ name, role })
+  }
+  return owners
+}
 
 // 依赖声明编辑行（随 BusinessAppCreate/Update.dependencies 整体提交，声明式无缓存）
 type DependencyRow = { type: 'internal' | 'external'; app_code: string; name: string; url: string; env: string; note: string }
@@ -323,7 +381,8 @@ function buildDependencies(): IAppDependency[] | null {
 
 function handleAdd() {
   editingId.value = null
-  Object.assign(formData, { app_code: '', name: '', team: '', owner: '', department: '', repo_url: '', description: '', business_id: undefined })
+  Object.assign(formData, { app_code: '', name: '', team: '', department: '', repo_url: '', description: '', business_id: undefined })
+  ownerRows.value = []
   pipelineRows.value = []
   dependencyRows.value = []
   fetchDependencyOptions()
@@ -332,7 +391,12 @@ function handleAdd() {
 
 function handleEdit(record: IBusinessApp) {
   editingId.value = record.id
-  Object.assign(formData, { app_code: record.app_code, name: record.name, team: record.team || '', owner: record.owner || '', department: record.department || '', repo_url: record.repo_url || '', description: record.description || '', business_id: record.business_id ?? undefined })
+  Object.assign(formData, { app_code: record.app_code, name: record.name, team: record.team || '', department: record.department || '', repo_url: record.repo_url || '', description: record.description || '', business_id: record.business_id ?? undefined })
+  // 接口人回显：优先 owners；无 owners 时兼容主接口人派生字段
+  const ownerSource = record.owners?.length
+    ? record.owners
+    : (record.owner ? [{ name: record.owner, role: 'primary' as const }] : [])
+  ownerRows.value = ownerSource.map(o => ({ name: o.name, role: o.role === 'backup' ? 'backup' : 'primary' }))
   pipelineRows.value = Object.entries(record.pipelines || {}).map(([env, url]) => ({ env, url }))
   // 依赖声明回显：GET /apps/{id} 已透出 dependencies（v24）
   dependencyRows.value = (record.dependencies || []).map(d => ({
@@ -365,12 +429,14 @@ async function handleSubmit() {
   if (!pipelines) return
   const dependencies = buildDependencies()
   if (!dependencies) return
+  const owners = buildOwners()
+  if (!owners) return
   formLoading.value = true
   try {
     if (editingId.value) {
-      await appApi.updateApp(editingId.value, { name: formData.name, team: formData.team || undefined, owner: formData.owner || undefined, department: formData.department || undefined, description: formData.description || undefined, repo_url: formData.repo_url || null, pipelines, business_id: formData.business_id ?? null, dependencies })
+      await appApi.updateApp(editingId.value, { name: formData.name, team: formData.team || undefined, owners, department: formData.department || undefined, description: formData.description || undefined, repo_url: formData.repo_url || null, pipelines, business_id: formData.business_id ?? null, dependencies })
     } else {
-      await appApi.createApp({ app_code: formData.app_code, name: formData.name, team: formData.team || undefined, owner: formData.owner || undefined, department: formData.department || undefined, description: formData.description || undefined, repo_url: formData.repo_url || null, pipelines, business_id: formData.business_id ?? null, dependencies })
+      await appApi.createApp({ app_code: formData.app_code, name: formData.name, team: formData.team || undefined, owners, department: formData.department || undefined, description: formData.description || undefined, repo_url: formData.repo_url || null, pipelines, business_id: formData.business_id ?? null, dependencies })
     }
     Message.success(editingId.value ? '编辑成功' : '新增成功')
     formVisible.value = false
@@ -561,6 +627,12 @@ async function handleDomainSubmit() {
 .dependency-editor {
   display: flex; flex-direction: column; gap: $spacing-xs; width: 100%;
   .dependency-row { display: flex; gap: $spacing-xs; align-items: center; }
+}
+
+.owner-editor {
+  display: flex; flex-direction: column; gap: $spacing-xs; width: 100%;
+  .owner-row { display: flex; gap: $spacing-xs; align-items: center; }
+  .owner-hint { margin: 0; font-size: $font-size-xs; color: $text-hint; }
 }
 
 .domain-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: $spacing-sm; }

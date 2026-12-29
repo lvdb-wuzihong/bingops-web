@@ -1,12 +1,21 @@
 import request from '../utils/request'
 import type { IPaginatedData, IPageParams } from '../types/common'
 
+// 应用接口人（A/B 角）：primary 至多一名，backup 可多名；同角色同名不可重复
+export interface IAppOwnerContact {
+  name: string
+  role: 'primary' | 'backup'
+}
+
 export interface IBusinessApp {
   id: number
   app_code: string
   name: string
   team: string | null
+  // 主接口人姓名（后端派生只读字段，取 owners 中 primary）
   owner: string | null
+  // 接口人（A/B 角）
+  owners: IAppOwnerContact[]
   department: string | null
   description: string | null
   labels: Record<string, string> | null
@@ -35,6 +44,8 @@ export interface IBusinessAppCreate {
   app_code: string
   name: string
   team?: string
+  // 接口人（A/B 角）；优先使用 owners，owner 为废弃兼容字段
+  owners?: IAppOwnerContact[]
   owner?: string
   department?: string
   description?: string
@@ -49,6 +60,8 @@ export interface IBusinessAppCreate {
 export interface IBusinessAppUpdate {
   name?: string
   team?: string
+  // 接口人（A/B 角），整体提交；owner 为废弃兼容字段
+  owners?: IAppOwnerContact[]
   owner?: string
   department?: string
   description?: string
