@@ -317,7 +317,10 @@
                 {{ APPROVAL_TYPE_MAP[record.approval_type]?.text || record.approval_type }}
               </a-tag>
             </template>
-            <template #required_permission="{ record }"><span class="mono-text">{{ record.required_permission }}</span></template>
+            <template #approval_assignees="{ record }">
+              <span v-if="(record.assignee_ids || []).length">{{ approvalAssignees(record) }}</span>
+              <span v-else class="assignee-empty">未配置（仅超管可处理）</span>
+            </template>
             <template #approval_status="{ record }">
               <a-tag size="small" :color="APPROVAL_STATUS_MAP[record.status]?.color || 'gray'">
                 {{ APPROVAL_STATUS_MAP[record.status]?.text || record.status }}
@@ -514,6 +517,7 @@ import {
 } from '../../api/change'
 import type {
   IBudgetSnapshotApp,
+  IChangeApproval,
   IChangeDetail,
   IChangeEvent,
   IImpactTarget,
@@ -598,7 +602,10 @@ async function ensureAllUserNames() {
   const d = detail.value
   if (!d) return
   const ids: Array<number | null | undefined> = [d.creator_id]
-  for (const a of d.approvals) ids.push(a.requested_by, a.decided_by)
+  for (const a of d.approvals) {
+    ids.push(a.requested_by, a.decided_by)
+    for (const uid of a.assignee_ids || []) ids.push(uid)
+  }
   for (const ev of d.events) ids.push(ev.actor_id)
   for (const t of d.impact_targets) ids.push(t.confirmed_by)
   await ensureUserNames(ids)
@@ -724,6 +731,10 @@ const targetColumns = [
 const suggestedCount = computed(() => (detail.value?.impact_targets || []).filter(t => t.status === 'suggested').length)
 const suggestedCriticalCount = computed(() => (detail.value?.impact_targets || [])
   .filter(t => t.status === 'suggested' && t.target_type === 'business_app' && isCriticalApp(t.target_id)).length)
+
+function approvalAssignees(record: IChangeApproval): string {
+  return (record.assignee_ids || []).map(id => userName(id)).join('、')
+}
 
 function evidenceText(evidence: Record<string, unknown>): string {
   if (!evidence || !Object.keys(evidence).length) return ''
@@ -876,10 +887,10 @@ const stageColumns = [
 
 const approvalColumns = [
   { title: '类型', slotName: 'approval_type', width: 130 },
-  { title: '所需权限', slotName: 'required_permission', width: 160 },
+  { title: '指定审批人', slotName: 'approval_assignees', width: 180 },
   { title: '状态', slotName: 'approval_status', width: 86 },
   { title: '发起人', slotName: 'requested_by', width: 100 },
-  { title: '审批人', slotName: 'decided_by', width: 100 },
+  { title: '决策人', slotName: 'decided_by', width: 100 },
   { title: '审批意见', slotName: 'approval_comment', ellipsis: true, tooltip: true },
   { title: '决策时间', slotName: 'decided_at', width: 140 },
 ]
@@ -1062,6 +1073,7 @@ onMounted(fetchDetail)
 .text-add { color: $color-success; font-weight: 600; }
 .text-del { color: $color-danger; }
 .text-warn { color: $color-warning; }
+.assignee-empty { font-size: $font-size-xs; color: $color-danger; }
 
 .budget-progress {
   display: inline-block;

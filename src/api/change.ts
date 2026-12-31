@@ -146,7 +146,10 @@ export interface IChangeApproval {
   change_status: string | null
   // high_risk | unfreeze | priority_jump | emergency_retro
   approval_type: string
+  // 兼容保留字段（审批资格已改为按 assignee_ids 指定审批人）
   required_permission: string
+  // 指定审批人快照（或签）：任务创建时由业务应用固定审批人解析，转派时覆盖
+  assignee_ids: number[]
   // pending | approved | rejected | cancelled
   status: string
   requested_by: number | null
@@ -572,6 +575,7 @@ export const EVENT_ACTION_MAP: Record<string, string> = {
   gate_decided: '门禁裁决',
   gate_rechecked: '重新裁决门禁',
   approval_decided: '审批决策',
+  approval_transferred: '转派审批',
   unfreeze_requested: '申请解冻特批',
   priority_jump_requested: '申请插队',
   emergency_retro_decided: '紧急补录审批',
@@ -701,6 +705,36 @@ export interface IChangeApprovalQuery extends IPageParams {
   change_id?: number
 }
 
+// 转派审批任务请求（覆盖 assignee_ids）
+export interface IApprovalTransferRequest {
+  assignee_ids: number[]
+  comment?: string | null
+}
+
+// 业务应用固定变更审批人用户项
+export interface IApproverUser {
+  id: number
+  username: string
+  display_name: string | null
+  is_active: boolean
+}
+
+// 业务应用固定变更审批人配置（GET/PUT /api/v1/change-app-approvers/{business_app_id}）
+export interface IAppApproverConfig {
+  business_app_id: number
+  app_code: string
+  app_name: string
+  primary_user_ids: number[]
+  backup_user_ids: number[]
+  primary_users: IApproverUser[]
+  backup_users: IApproverUser[]
+}
+
+export interface IAppApproverConfigUpdate {
+  primary_user_ids: number[]
+  backup_user_ids: number[]
+}
+
 export function getChangeApprovals(params?: IChangeApprovalQuery) {
   return request.get<IPaginatedData<IChangeApproval>>('/api/v1/change-approvals', { params })
 }
@@ -715,6 +749,20 @@ export function rejectChangeApproval(approvalId: number, comment?: string | null
   return request.post<IChangeApproval>(`/api/v1/change-approvals/${approvalId}/reject`, {
     comment: comment || null,
   })
+}
+
+// 转派审批任务（仅 pending；当前指定审批人 / change:manage / 超管）
+export function transferChangeApproval(approvalId: number, data: IApprovalTransferRequest) {
+  return request.post<IChangeApproval>(`/api/v1/change-approvals/${approvalId}/transfer`, data)
+}
+
+// 业务应用固定变更审批人配置（primary 优先，无可用 primary 回退 backup）
+export function getChangeAppApprovers(businessAppId: number) {
+  return request.get<IAppApproverConfig>(`/api/v1/change-app-approvers/${businessAppId}`)
+}
+
+export function setChangeAppApprovers(businessAppId: number, data: IAppApproverConfigUpdate) {
+  return request.put<IAppApproverConfig>(`/api/v1/change-app-approvers/${businessAppId}`, data)
 }
 
 export function createUnfreezeRequest(changeId: number) {

@@ -267,6 +267,12 @@ const routes: RouteRecordRaw[] = [
             meta: { title: '审批中心' },
           },
           {
+            path: 'approvers',
+            name: 'ChangeApproverList',
+            component: () => import('../views/change/ChangeApproverView.vue'),
+            meta: { title: '审批人配置' },
+          },
+          {
             path: 'slos',
             name: 'ChangeSloList',
             component: () => import('../views/change/ChangeSloView.vue'),

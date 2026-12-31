@@ -84,6 +84,7 @@
           <template #title>变更管理</template>
           <a-menu-item key="ChangeList">变更列表</a-menu-item>
           <a-menu-item key="ChangeApprovalList">审批中心</a-menu-item>
+          <a-menu-item key="ChangeApproverList">审批人配置</a-menu-item>
           <a-menu-item key="ChangeSloList">SLO 与预算</a-menu-item>
           <a-menu-item key="ChangeFreezeList">封禁日历</a-menu-item>
         </a-sub-menu>

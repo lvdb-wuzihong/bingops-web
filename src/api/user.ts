@@ -8,6 +8,18 @@ export function getUserList(params?: { page?: number; page_size?: number; keywor
   return request.get<IPaginatedData<IUser>>('/api/v1/users', { params })
 }
 
+// 拉取全量用户（分页累加；后端 page_size 上限 100，上限 5 页 = 500 人）
+// 供审批人选择器等下拉场景使用
+export async function getAllUsers(): Promise<IUser[]> {
+  const first = await getUserList({ page: 1, page_size: 100 })
+  const all = [...first.data.items]
+  for (let p = 2; all.length < first.data.pagination.total && p <= 5; p++) {
+    const res = await getUserList({ page: p, page_size: 100 })
+    all.push(...res.data.items)
+  }
+  return all
+}
+
 // 获取用户详情
 export function getUserDetail(userId: number) {
   return request.get<IUser>(`/api/v1/users/${userId}`)
