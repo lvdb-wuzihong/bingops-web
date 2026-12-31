@@ -50,6 +50,12 @@
         </a-tab-pane>
 
         <a-tab-pane key="budget" title="错误预算状态">
+          <div class="toolbar">
+            <span class="toolbar-hint">
+              允许不可用 = 窗口分钟数 × (1 − SLO 目标)，剩余比例 = (允许不可用 − 已消耗) / 允许不可用，由平台自动计算；
+              已消耗分钟数来自预算数据源（Phase 1 默认 Mock 配置，未配置时按 0 计，即剩余 100%；真实 Prometheus/VM 适配在 Phase 3 接入）
+            </span>
+          </div>
           <PageError v-if="budgetError && !budgets.length" description="预算状态加载失败" :loading="budgetLoading" @retry="fetchBudgets" />
           <a-table v-else :data="budgets" :loading="budgetLoading" :columns="budgetColumns" :pagination="false" size="small" row-key="business_app_id">
             <template #app="{ record }">
@@ -142,6 +148,9 @@
         </a-row>
         <a-form-item label="测量口径">
           <a-input model-value="不可用时长（分钟）" disabled />
+          <template #extra>
+            <span class="tip-line">一期固定口径（后端枚举唯一值，无需填写）；已消耗不可用分钟数由预算数据源提供，不是在此手工填写的数值</span>
+          </template>
         </a-form-item>
         <a-form-item label="指标源查询配置（JSON，可选）">
           <a-textarea
