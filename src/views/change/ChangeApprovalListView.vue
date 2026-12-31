@@ -88,7 +88,7 @@
     <a-modal
       v-model:visible="decideVisible"
       :title="decideAction === 'approve' ? '同意审批' : '拒绝审批'"
-      :width="480"
+      :width="560"
       :ok-loading="decideLoading"
       unmount-on-close
       @ok="handleDecide"
@@ -99,6 +99,11 @@
           {{ APPROVAL_TYPE_MAP[decideTarget.approval_type]?.text || decideTarget.approval_type }} ·
           {{ decideTarget.change_no || `#${decideTarget.change_id}` }} {{ decideTarget.title || '' }}
         </a-alert>
+        <div v-if="decideDetailLoading" class="ai-loading">正在加载该变更的 AI 分析…</div>
+        <div v-else-if="decideAiMessage" class="decide-ai">
+          <div class="decide-ai-title">AI 分析（仅供参考，不参与门禁/审批判定）</div>
+          <ChangeAnalysisMessage :message="decideAiMessage" class="decide-ai-body" />
+        </div>
         <a-form :model="decideTarget || {}" layout="vertical">
           <a-form-item label="审批意见（可选）">
             <a-textarea
@@ -174,6 +179,7 @@ import type { IUser } from '../../types/user'
 import { useUserStore } from '../../stores/user'
 import { useUserNames } from '../../composables/useUserNames'
 import PageError from '../../components/PageError.vue'
+import ChangeAnalysisMessage from './components/ChangeAnalysisMessage.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -307,12 +313,27 @@ const decideLoading = ref(false)
 const decideAction = ref<'approve' | 'reject'>('approve')
 const decideTarget = ref<IChangeApproval | null>(null)
 const decideComment = ref('')
+const decideDetailLoading = ref(false)
+const decideAiMessage = ref<string | null>(null)
 
-function openDecide(record: IChangeApproval, action: 'approve' | 'reject') {
+async function openDecide(record: IChangeApproval, action: 'approve' | 'reject') {
   decideTarget.value = record
   decideAction.value = action
   decideComment.value = ''
+  decideAiMessage.value = null
   decideVisible.value = true
+  // 加载该变更最新 AI 分析 message（仅作审批参考；失败静默不阻断审批）
+  decideDetailLoading.value = true
+  try {
+    const res = await changeApi.getChangeDetail(record.change_id, { silentError: true })
+    if (decideTarget.value?.change_id !== record.change_id) return
+    const withMsg = res.data.analyses.find(a => a.message)
+    decideAiMessage.value = withMsg?.message || null
+  } catch {
+    decideAiMessage.value = null
+  } finally {
+    if (decideTarget.value?.change_id === record.change_id) decideDetailLoading.value = false
+  }
 }
 
 async function handleDecide() {
@@ -406,4 +427,14 @@ onMounted(() => {
 .unassigned-text { font-size: $font-size-xs; color: $color-danger; }
 .tip-line { font-size: $font-size-xs; color: $text-hint; line-height: 1.5; }
 .decide-alert { margin-bottom: $spacing-sm; }
+.ai-loading { margin-bottom: $spacing-sm; font-size: $font-size-xs; color: $text-hint; }
+.decide-ai {
+  margin-bottom: $spacing-sm;
+  padding: $spacing-sm;
+  background: rgba(22, 119, 255, 0.04);
+  border: 1px solid $border-color-light;
+  border-radius: $radius-sm;
+}
+.decide-ai-title { margin-bottom: 4px; font-size: $font-size-xs; font-weight: 600; color: $text-hint; }
+.decide-ai-body { max-height: 220px; overflow: auto; }
 </style>

@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios'
 import request from '../utils/request'
 import type { IPaginatedData, IPageParams } from '../types/common'
 
@@ -130,6 +131,8 @@ export interface IChangeAnalysis {
   analysis_type: string
   // pending | succeeded | failed
   status: string
+  // Agent 输出的人类可读分析（Markdown，来自 result.message）；仅作展示，不参与门禁判定
+  message: string | null
   result: Record<string, unknown>
   model_name: string | null
   prompt_version: string | null
@@ -569,6 +572,7 @@ export const ANALYSIS_STATUS_MAP: Record<string, TagMeta> = {
 export const EVENT_ACTION_MAP: Record<string, string> = {
   created: '创建变更',
   confirmed: '确认影响范围与文件变更',
+  auto_graded: '自动分级',
   diff_synced: '同步文件变更',
   status_changed: '状态流转',
   stage_updated: '验证阶段更新',
@@ -639,8 +643,8 @@ export function getChanges(params?: IChangeQuery) {
   return request.get<IPaginatedData<IChangeRequest>>('/api/v1/changes', { params })
 }
 
-export function getChangeDetail(id: number) {
-  return request.get<IChangeDetail>(`/api/v1/changes/${id}`)
+export function getChangeDetail(id: number, config?: AxiosRequestConfig) {
+  return request.get<IChangeDetail>(`/api/v1/changes/${id}`, config)
 }
 
 // 读取业务应用当前部署版本（CMDB k8s_workload 镜像 tag；支持 env 过滤）

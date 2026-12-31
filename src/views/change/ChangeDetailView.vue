@@ -42,10 +42,10 @@
     <PageError v-if="loadError && !detail" :description="`变更单 #${changeId} 加载失败`" :loading="loading" @retry="fetchDetail" />
     <a-spin v-else :loading="loading" style="width: 100%">
       <div v-if="detail" class="detail-body">
-        <!-- 待确认阶段提示 -->
+        <!-- 待确认阶段提示（仅历史待确认单兼容流程；新提交的变更已自动分级并进入门禁/验证） -->
         <a-alert v-if="detail.status === 'pending_confirmation'" type="info">
-          <template #title>待确认影响范围与文件变更</template>
-          请核对影响对象（确认/拒绝建议项）、点击「同步文件变更」拉取文件差异；确认无误后点击顶部「确认提交」，系统将重新自动分级并进入门禁裁决（若开启 CI 四阶段验证则先进入验证中）。确认前可随时取消变更。
+          <template #title>历史待确认单：待确认影响范围与文件变更</template>
+          新流程提交后系统已自动解析影响对象、自动分级并进入门禁/验证；本提示仅针对历史待确认单：请核对影响对象与文件变更后点击顶部「确认提交」，将重新自动分级并进入门禁裁决。确认前可随时取消变更。
         </a-alert>
         <!-- ===== 基本信息 ===== -->
         <a-card title="基本信息" :bordered="false" class="panel">
@@ -127,7 +127,7 @@
               </a-space>
             </div>
           </template>
-          <a-empty v-else :description="detail.status === 'pending_confirmation' || detail.status === 'collecting' ? '确认提交后生成自动分级快照' : '暂无分级快照'" />
+          <a-empty v-else :description="detail.status === 'collecting' ? '自动分级中…' : detail.status === 'pending_confirmation' ? '确认提交后生成自动分级快照' : '暂无分级快照'" />
         </a-card>
 
         <!-- ===== 影响对象 ===== -->
@@ -224,7 +224,7 @@
             </template>
             <template #additions="{ record }"><span class="text-add">+{{ record.additions }}</span></template>
             <template #deletions="{ record }"><span class="text-del">-{{ record.deletions }}</span></template>
-            <template #empty><a-empty description="暂无文件变更明细，可点击「同步文件变更」拉取" /></template>
+            <template #empty><a-empty :description="canSyncDiff ? '暂无文件变更明细，可点击「同步文件变更」拉取' : '暂无文件变更明细（可由外部 Git Diff 同步或 CI 上报写入）'" /></template>
           </a-table>
         </a-card>
 
@@ -401,12 +401,13 @@
                   <span class="muted-text">{{ formatTime(a.created_at) }}</span>
                 </a-space>
               </div>
-              <pre v-if="Object.keys(a.result || {}).length" class="code-pre">{{ prettyJson(a.result) }}</pre>
+              <ChangeAnalysisMessage v-if="a.message" :message="a.message" class="analysis-md" />
+              <pre v-if="hasAnalysisResult(a)" class="code-pre">{{ prettyJson(analysisResultRest(a)) }}</pre>
               <div v-if="a.error_message" class="text-del">失败原因：{{ a.error_message }}</div>
               <div class="ai-note">AI 结果仅作建议，不会自动修改状态/审批/门禁，候选对象需人工确认后才生效。</div>
             </div>
           </template>
-          <a-empty v-else description="暂无 AI 分析记录" />
+          <a-empty v-else description="暂无 AI 分析记录（外部 Agent 回写后展示）" />
         </a-card>
 
         <!-- ===== 关联工单 ===== -->
@@ -517,6 +518,7 @@ import {
 } from '../../api/change'
 import type {
   IBudgetSnapshotApp,
+  IChangeAnalysis,
   IChangeApproval,
   IChangeDetail,
   IChangeEvent,
@@ -530,6 +532,7 @@ import type { IResourceOption } from '../../api/cmdb'
 import { useUserStore } from '../../stores/user'
 import { useUserNames } from '../../composables/useUserNames'
 import PageError from '../../components/PageError.vue'
+import ChangeAnalysisMessage from './components/ChangeAnalysisMessage.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -734,6 +737,17 @@ const suggestedCriticalCount = computed(() => (detail.value?.impact_targets || [
 
 function approvalAssignees(record: IChangeApproval): string {
   return (record.assignee_ids || []).map(id => userName(id)).join('、')
+}
+
+// AI 分析 result 剔重展示：message 已在 Markdown 区块渲染，不再重复输出在 JSON 中
+function analysisResultRest(a: IChangeAnalysis): Record<string, unknown> {
+  const rest: Record<string, unknown> = { ...(a.result || {}) }
+  delete rest.message
+  return rest
+}
+
+function hasAnalysisResult(a: IChangeAnalysis): boolean {
+  return Object.keys(analysisResultRest(a)).length > 0
 }
 
 function evidenceText(evidence: Record<string, unknown>): string {
@@ -1114,6 +1128,7 @@ onMounted(fetchDetail)
 .exec-events { margin-top: $spacing-sm; }
 
 .analysis-head { margin-bottom: $spacing-xs; }
+.analysis-md { margin-bottom: $spacing-xs; }
 .ai-note { margin-top: $spacing-xs; font-size: $font-size-xs; color: $text-hint; }
 
 .timeline {
